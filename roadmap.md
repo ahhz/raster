@@ -18,7 +18,8 @@ Bring Pronto Raster’s high-performance, out-of-core C++20 moving-window engine
 - [ ] **Automate Cross-Platform Wheel Builds (`.github/workflows/wheels.yml`)**
   - [x] Configure `cibuildwheel` + `lukka/run-vcpkg` on GitHub Actions to build wheels for Windows, Linux (`manylinux`), and macOS (`arm64`), using static vcpkg linkage where supported.
   - [x] Verify local editable installs (`pip install --no-build-isolation -ve .`) in VS Code.
-  - [ ] Run the wheel matrix in GitHub Actions, verify each platform artifact installs and imports, and confirm runtime dependencies before describing the wheels as self-contained.
+  - [x] Run the wheel matrix in GitHub Actions and verify each platform wheel installs and imports.
+  - [ ] Confirm runtime dependencies once the extension uses GDAL before describing the wheels as self-contained.
 
 ### 2. Python API & Spatial Windowing Semantics
 - [ ] **Define Window & Metric Configuration Objects**
