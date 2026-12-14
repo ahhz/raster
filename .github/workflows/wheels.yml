@@ -38,8 +38,21 @@ jobs:
 
       - name: Build and test wheels
         uses: pypa/cibuildwheel@v4.4.0
+        env:
+          CIBW_ENVIRONMENT_LINUX: >-
+            VCPKG_ROOT=/host${{ github.workspace }}/vcpkg
+            VCPKG_DEFAULT_TRIPLET=x64-linux
+            VCPKG_DISABLE_METRICS=1
         with:
           output-dir: wheelhouse
+
+      - name: Upload Linux OpenSSL diagnostics
+        if: failure() && matrix.triplet == 'x64-linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcpkg-openssl-diagnostics
+          path: vcpkg/buildtrees/openssl/config-x64-linux-dbg-err.log
+          if-no-files-found: warn
 
       - name: Upload wheels
         uses: actions/upload-artifact@v4
