@@ -15,11 +15,11 @@ Bring Pronto Raster’s high-performance, out-of-core C++20 moving-window engine
 - [x] **Set up `scikit-build-core` & `nanobind` (`pyproject.toml`)**
   - Build a `STABLE_ABI` (`abi3`) C++20 extension module (`_pronto_core`).
   - Bundle `proj.db` into `pronto_raster/share/proj` and initialize `PROJ_DATA` / `PROJ_LIB` in `__init__.py` prior to loading the C++ extension.
-- [ ] **Automate Cross-Platform Wheel Builds (`.github/workflows/wheels.yml`)**
+- [x] **Automate Cross-Platform Wheel Builds (`.github/workflows/wheels.yml`)**
   - [x] Configure `cibuildwheel` + `lukka/run-vcpkg` on GitHub Actions to build wheels for Windows, Linux (`manylinux`), and macOS (`arm64`), using static vcpkg linkage where supported.
   - [x] Verify local editable installs (`pip install --no-build-isolation -ve .`) in VS Code.
   - [x] Run the wheel matrix in GitHub Actions and verify each platform wheel installs and imports.
-  - [ ] Verify the updated wheel matrix exercises GeoTIFF I/O and the bundled PROJ database before describing the wheels as self-contained.
+  - [x] Verify the wheel matrix exercises compressed GeoTIFF I/O and the bundled PROJ database on all three platforms ([CI run](https://github.com/ahhz/raster/actions/runs/49397556148)).
 
 ### 2. Python API & Spatial Windowing Semantics
 - [ ] **Define Window & Metric Configuration Objects**
