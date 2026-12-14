@@ -1,0 +1,32 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.4"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "pronto-raster"
+version = "0.1.0"
+description = "Out-of-core moving-window analysis for raster data"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { file = "LICENCE.txt" }
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+build-dir = ".skbuild/{wheel_tag}"
+wheel.packages = ["src/pronto_raster"]
+wheel.py-api = "cp312"
+
+[tool.scikit-build.cmake.define]
+CREATE_PRONTO_RASTER_EXAMPLE = "OFF"
+CREATE_PRONTO_RASTER_TEST = "OFF"
+CREATE_PRONTO_RASTER_BENCHMARK = "OFF"
+
+[tool.cibuildwheel]
+build = "cp312-*"
+test-command = "python -c \"import pronto_raster\""
+
+[tool.cibuildwheel.windows]
+environment = "CMAKE_GENERATOR_PLATFORM=x64"
+
+[tool.cibuildwheel.linux]
+environment = "VCPKG_ROOT=/project/vcpkg VCPKG_DEFAULT_TRIPLET=x64-linux VCPKG_DISABLE_METRICS=1"

@@ -1,0 +1,48 @@
+name: Python wheels
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.os }} / ${{ matrix.triplet }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            triplet: x64-windows-static-md
+          - os: ubuntu-22.04
+            triplet: x64-linux
+          - os: macos-15
+            triplet: arm64-osx
+
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_DEFAULT_TRIPLET: ${{ matrix.triplet }}
+      VCPKG_DISABLE_METRICS: 1
+      CIBW_ARCHS_MACOS: arm64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgJsonGlob: "**/vcpkg.json"
+          runVcpkgInstall: false
+
+      - name: Build and test wheels
+        uses: pypa/cibuildwheel@v2
+        with:
+          output-dir: wheelhouse
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.triplet }}
+          path: wheelhouse/*.whl

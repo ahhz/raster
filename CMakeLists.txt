@@ -1,16 +1,32 @@
 cmake_minimum_required(VERSION 3.20)
 
-# This CMake file now works "out of the box" in conjunction with vcpkg in manifest mode, along with the vcpkg.json file
-
-project(pronto)
-
-################################################################
-# These are the main options about which projects to make
-#
 option(CREATE_PRONTO_RASTER_EXAMPLE  "Create project for Example 1 of  Pronto Raster" ON)
 option(CREATE_PRONTO_RASTER_TEST  "Create project for testing Pronto Raster" ON)
 option(CREATE_PRONTO_RASTER_BENCHMARK  "Create project for benchmarking Pronto Raster" ON)
-option(CREATE_PRONTO_RASTER_PYTHON "Create python bindings (tentative)" ON)
+option(CREATE_PRONTO_RASTER_PYTHON "Build the pronto_raster Python package" ON)
+
+set(_vcpkg_manifest_features)
+if(CREATE_PRONTO_RASTER_TEST)
+	list(APPEND _vcpkg_manifest_features tests)
+endif()
+if(CREATE_PRONTO_RASTER_BENCHMARK)
+	list(APPEND _vcpkg_manifest_features benchmarks)
+endif()
+set(VCPKG_MANIFEST_FEATURES "${_vcpkg_manifest_features}" CACHE STRING "vcpkg features selected by CMake options" FORCE)
+
+if(DEFINED ENV{VCPKG_ROOT} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+	set(CMAKE_TOOLCHAIN_FILE "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" CACHE FILEPATH "vcpkg toolchain file")
+endif()
+
+if(DEFINED ENV{VCPKG_DEFAULT_TRIPLET} AND NOT DEFINED VCPKG_TARGET_TRIPLET)
+	set(VCPKG_TARGET_TRIPLET "$ENV{VCPKG_DEFAULT_TRIPLET}" CACHE STRING "vcpkg target triplet")
+endif()
+
+project(pronto VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 ################################################################
 # Avoid the compile error: "Error C1128	number of sections 
@@ -28,14 +44,6 @@ endif(WIN32)
 ################################################################
 # Creating the main library: Pronto Raster
 #
-
-# Require C++20, std:c++latest for msvc and -std=c++20 for everyone else
-if (MSVC)
-    # this change happened in CMake 3.20.4
-    set(PRONTO_CXX_STANDARD 23) # /std:c++latest - unlocks the non stable cpp20 features. For new 16.11 versions
-else ()
-    set(PRONTO_CXX_STANDARD 20) # /std:c++latest for msvc and -std=c++20 for everyone else.
-endif ()
 
 set(pronto_raster_files
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/access_type.h
@@ -78,7 +86,7 @@ set(pronto_raster_files
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/tuple_raster_view.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/type_erased_raster.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/uniform_raster_view.h
-	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/uncasted_gdal_raster_view.h>
+	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/uncasted_gdal_raster_view.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/vector_of_raster_view.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/weighted_raster_view.h
 	${CMAKE_CURRENT_SOURCE_DIR}/src/pronto/raster/io.cpp
@@ -94,11 +102,14 @@ set(pronto_raster_indicator_files
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/indicator/patch_weighted_shape_index.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/indicator/shannon_diversity.h)
 
-add_library(pronto_raster ${pronto_raster_files}  ${pronto_raster_indicator_files})
+add_library(pronto_raster STATIC ${pronto_raster_files} ${pronto_raster_indicator_files})
 source_group(indicator FILES ${pronto_raster_indicator_files})
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include/ )
-set_target_properties(pronto_raster PROPERTIES CXX_STANDARD ${PRONTO_CXX_STANDARD})
+set_target_properties(pronto_raster PROPERTIES
+	CXX_STANDARD 20
+	POSITION_INDEPENDENT_CODE ON
+)
 
 # Set include directory, 
 target_include_directories(pronto_raster INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include/ )
@@ -108,19 +119,12 @@ find_package(GDAL CONFIG REQUIRED)
 target_link_libraries(pronto_raster PUBLIC GDAL::GDAL)
 
 ################################################################
-# Install Python, necessary for benchmark and binding
-#
-if(CREATE_PRONTO_RASTER_BENCHMARK OR CREATE_PRONTO_RASTER_PYTHON)
-	find_package(Python COMPONENTS Interpreter Development REQUIRED)
-endif()
-
-################################################################
 # Creating a simple executable: Example 1
 #
 if(CREATE_PRONTO_RASTER_EXAMPLE)
 	add_executable(pronto_example ${CMAKE_CURRENT_SOURCE_DIR}//examples/example_1.cpp)
 	target_link_libraries (pronto_example PRIVATE pronto_raster)
-	set_target_properties(pronto_example PROPERTIES CXX_STANDARD ${PRONTO_CXX_STANDARD})
+	set_target_properties(pronto_example PROPERTIES CXX_STANDARD 20)
 endif()
 
 ################################################################
@@ -145,7 +149,7 @@ if(CREATE_PRONTO_RASTER_TEST)
 	)
 
 	add_executable(pronto_test ${test_files} )
-	set_target_properties(pronto_test PROPERTIES CXX_STANDARD ${PRONTO_CXX_STANDARD})
+	set_target_properties(pronto_test PROPERTIES CXX_STANDARD 20)
 	
 	target_link_libraries(pronto_test PRIVATE pronto_raster)
 	target_link_libraries(pronto_test PRIVATE GTest::gtest_main)
@@ -156,29 +160,46 @@ endif()
 #
 if(CREATE_PRONTO_RASTER_BENCHMARK)
 
+	find_package(Python COMPONENTS Interpreter Development REQUIRED)
 	find_package(benchmark CONFIG REQUIRED)
 	set(benchmark_files
 		${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/benchmark.cpp
 	)
 	
 	add_executable(pronto_benchmark ${benchmark_files})
-	set_target_properties(pronto_benchmark PROPERTIES CXX_STANDARD ${PRONTO_CXX_STANDARD})
+	set_target_properties(pronto_benchmark PROPERTIES CXX_STANDARD 20)
 	target_link_libraries(pronto_benchmark PRIVATE pronto_raster)
 	target_link_libraries(pronto_benchmark PRIVATE benchmark::benchmark)
 	target_link_libraries(pronto_benchmark PRIVATE Python::Python)
 endif()
 
 ################################################################
-# Creating the python bindings (tentative)
+# Creating the Python package
 #
 if(CREATE_PRONTO_RASTER_PYTHON)
-		
-    find_package(pybind11 CONFIG REQUIRED)
-    set(python_binding_files
-		${CMAKE_CURRENT_SOURCE_DIR}/bindings/python.cpp
+	find_package(Python 3.12 COMPONENTS Interpreter Development.Module REQUIRED)
+	find_package(nanobind CONFIG REQUIRED)
+
+	nanobind_add_module(_pronto_core STABLE_ABI
+		${CMAKE_CURRENT_SOURCE_DIR}/src/pronto_raster/_pronto_core.cpp
 	)
-	pybind11_add_module(pronto_python MODULE ${python_binding_files})
-	set_target_properties(pronto_python PROPERTIES CXX_STANDARD ${PRONTO_CXX_STANDARD})
-	target_link_libraries(pronto_python PRIVATE pronto_raster)
-	target_link_libraries(pronto_python PRIVATE pybind11::module)
+	set_target_properties(_pronto_core PROPERTIES CXX_STANDARD 20)
+	target_link_libraries(_pronto_core PRIVATE pronto_raster)
+
+	if(NOT VCPKG_INSTALLED_DIR OR NOT VCPKG_TARGET_TRIPLET)
+		message(FATAL_ERROR "The Python package requires vcpkg; set VCPKG_ROOT and configure with the vcpkg toolchain.")
+	endif()
+	find_file(PROJ_DATABASE proj.db
+		PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/proj"
+		NO_DEFAULT_PATH
+	)
+	if(NOT PROJ_DATABASE)
+		message(FATAL_ERROR "Could not find proj.db in the vcpkg installation.")
+	endif()
+
+	install(TARGETS _pronto_core
+		LIBRARY DESTINATION pronto_raster
+		RUNTIME DESTINATION pronto_raster
+	)
+	install(FILES "${PROJ_DATABASE}" DESTINATION pronto_raster/share/proj)
 endif()
