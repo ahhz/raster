@@ -23,7 +23,7 @@ CREATE_PRONTO_RASTER_BENCHMARK = "OFF"
 
 [tool.cibuildwheel]
 build = "cp312-*"
-test-command = "python -c \"import pronto_raster\""
+test-command = "python \"{project}/tests/wheel_smoke.py\""
 
 [tool.cibuildwheel.windows]
 archs = ["AMD64"]

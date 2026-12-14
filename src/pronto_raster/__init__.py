@@ -18,4 +18,7 @@ os.environ.setdefault("PROJ_LIB", str(_proj_data))
 
 from . import _pronto_core
 
+if os.environ["PROJ_DATA"]:
+    _pronto_core._configure_proj_data(os.environ["PROJ_DATA"].split(os.pathsep))
+
 __all__ = ["_pronto_core"]

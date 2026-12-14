@@ -17,6 +17,10 @@ See the [full documentation](./docs/raster.md) for details. Or try the new [webs
 The Python package is built with CMake, vcpkg, nanobind, and scikit-build-core.
 The native extension currently provides the packaging foundation; the Python
 moving-window API is being implemented in subsequent Release 0.1 steps.
+The wheel build tests an installed wheel by writing and reading a compressed
+GeoTIFF and looking up an EPSG coordinate system using the bundled PROJ database.
+If `PROJ_DATA` is already set, the package uses its search paths instead of
+overriding them with the bundled database.
 
 Install CMake 3.26 or newer, a C++20 compiler, Python 3.12+, and vcpkg.
 Bootstrap vcpkg once with `bootstrap-vcpkg.bat` if `vcpkg.exe` is not already

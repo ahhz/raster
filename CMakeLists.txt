@@ -182,12 +182,13 @@ if(CREATE_PRONTO_RASTER_PYTHON)
 	endif()
 	find_package(Python 3.12 COMPONENTS Interpreter Development.Module Development.SABIModule REQUIRED)
 	find_package(nanobind CONFIG REQUIRED)
+	find_package(PROJ CONFIG REQUIRED)
 
 	nanobind_add_module(_pronto_core STABLE_ABI
 		${CMAKE_CURRENT_SOURCE_DIR}/src/pronto_raster/_pronto_core.cpp
 	)
 	set_target_properties(_pronto_core PROPERTIES CXX_STANDARD 20)
-	target_link_libraries(_pronto_core PRIVATE pronto_raster)
+	target_link_libraries(_pronto_core PRIVATE pronto_raster PROJ::proj)
 
 	if(NOT VCPKG_INSTALLED_DIR OR NOT VCPKG_TARGET_TRIPLET)
 		message(FATAL_ERROR "The Python package requires vcpkg; set VCPKG_ROOT and configure with the vcpkg toolchain.")

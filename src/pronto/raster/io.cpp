@@ -29,6 +29,7 @@ namespace pronto
 
         GDALDataset* dataset = driver->Create(path.string().c_str(), cols, rows
           , nBands, datatype, papszOptions);
+        CSLDestroy(papszOptions);
         return dataset;
       }
 
