@@ -202,44 +202,44 @@ namespace pronto {
             return static_cast<const self_type&>(*this);
           }
         };
-        using std::iterator_traits;
+            }
+        }
 
-        template <typename Iter>
-          requires std::is_base_of_v<iterator_facade<Iter>, Iter>
-        struct iterator_traits<Iter> {
+        namespace std {
+            template <typename Iter>
+              requires is_base_of_v<pronto::raster::iterator_facade<Iter>, Iter>
+            struct iterator_traits<Iter> {
 
-        private: 
-          static const Iter& _it;
+            private:
+              static const Iter& _it;
 
-        public:
-          using reference = decltype(*_it);
-          using difference_type = pronto::raster::infer_difference_type_t<Iter>;
-          using value_type = pronto::raster::infer_value_type_t<Iter>;
+            public:
+              using reference = decltype(*_it);
+              using difference_type = pronto::raster::infer_difference_type_t<Iter>;
+              using value_type = pronto::raster::infer_value_type_t<Iter>;
 
-          class io_iterator_tag : public input_iterator_tag, public output_iterator_tag
-          {};
+              class io_iterator_tag : public input_iterator_tag, public output_iterator_tag
+              {};
 
-          // TODO - This needs to be updated to consider output_iterator, input_and_output_iterator
-          using iterator_category =
-            std::conditional_t <
-              Iter::is_single_pass,
-              std::conditional_t<
-                Iter::is_mutable,
-                io_iterator_tag,
-                std::input_iterator_tag>, 
-              std::conditional_t<
-                pronto::raster::meets_random_access<Iter>,
-                std::random_access_iterator_tag,
-                std::conditional_t< 
-                  pronto::raster::meets_bidirectional<Iter>,
-                  std::bidirectional_iterator_tag,
-                  std::forward_iterator_tag
-                >
-              >
-            >;
+              // TODO - This needs to be updated to consider output_iterator, input_and_output_iterator
+              using iterator_category =
+                conditional_t <
+                  Iter::is_single_pass,
+                  conditional_t<
+                    Iter::is_mutable,
+                    io_iterator_tag,
+                    input_iterator_tag>,
+                  conditional_t<
+                    pronto::raster::meets_random_access<Iter>,
+                    random_access_iterator_tag,
+                    conditional_t<
+                      pronto::raster::meets_bidirectional<Iter>,
+                      bidirectional_iterator_tag,
+                      forward_iterator_tag
+                    >
+                  >
+                >;
 
-          using iterator_concept = iterator_category;
-        };
-
-    }
-}
+              using iterator_concept = iterator_category;
+            };
+        }

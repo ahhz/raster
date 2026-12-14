@@ -270,7 +270,7 @@ namespace pronto
       GDALRasterBand* band
       , GDALDataType data_type =gdal_data_type<T>)
     {
-      auto sh_band(band, [](GDALRasterBand*) {});
+      std::shared_ptr<GDALRasterBand> sh_band(band, [](GDALRasterBand*) {});
       return make_gdalrasterdata_view<T, IterationType, AccessType>(sh_band, data_type);
     }
 

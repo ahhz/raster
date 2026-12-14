@@ -18,8 +18,9 @@ The Python package is built with CMake, vcpkg, nanobind, and scikit-build-core.
 The native extension currently provides the packaging foundation; the Python
 moving-window API is being implemented in subsequent Release 0.1 steps.
 
-Install CMake, a C++20 compiler, Python 3.12+, and vcpkg. Bootstrap vcpkg
-once with `bootstrap-vcpkg.bat` if `vcpkg.exe` is not already present. Set
+Install CMake 3.26 or newer, a C++20 compiler, Python 3.12+, and vcpkg.
+Bootstrap vcpkg once with `bootstrap-vcpkg.bat` if `vcpkg.exe` is not already
+present. Set
 `VCPKG_ROOT` to the vcpkg checkout directory (the directory containing
 `vcpkg.exe` and `scripts\buildsystems\vcpkg.cmake`); bootstrapping does not set
 this environment variable automatically.

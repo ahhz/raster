@@ -177,7 +177,10 @@ endif()
 # Creating the Python package
 #
 if(CREATE_PRONTO_RASTER_PYTHON)
-	find_package(Python 3.12 COMPONENTS Interpreter Development.Module REQUIRED)
+	if(CMAKE_VERSION VERSION_LESS 3.26)
+		message(FATAL_ERROR "Python stable-ABI builds require CMake 3.26 or newer.")
+	endif()
+	find_package(Python 3.12 COMPONENTS Interpreter Development.Module Development.SABIModule REQUIRED)
 	find_package(nanobind CONFIG REQUIRED)
 
 	nanobind_add_module(_pronto_core STABLE_ABI

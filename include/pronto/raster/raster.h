@@ -45,7 +45,7 @@ namespace pronto {
     auto visit_with_variant_output(F f, std::variant<Args...>&& var)
     {
       using output_type = std::variant<decltype(std::declval<F>()(std::declval<Args>()))...>;
-      return std::visit([](auto&& v) {return output_type{ f(v) }; }, std::forward< std::variant<Args...> >(var));
+      return std::visit([&f](auto&& v) {return output_type{ f(v) }; }, std::forward< std::variant<Args...> >(var));
     }
   }
 }

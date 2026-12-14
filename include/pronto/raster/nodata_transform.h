@@ -21,7 +21,6 @@ namespace pronto
     class nodata_to_optional_functor
     {
     public:
-      template<class T>
       nodata_to_optional_functor(const T& nodata_value) 
         : m_nodata_value(nodata_value)
       {}

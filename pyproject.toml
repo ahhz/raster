@@ -31,5 +31,5 @@ environment = "CMAKE_GENERATOR_PLATFORM=x64"
 
 [tool.cibuildwheel.linux]
 manylinux-x86_64-image = "manylinux_2_28"
-before-all = "dnf install -y zip perl-IPC-Cmd kernel-headers"
+before-all = "dnf install -y zip perl-IPC-Cmd perl-Time-Piece kernel-headers"
 environment = "VCPKG_ROOT=/project/vcpkg VCPKG_DEFAULT_TRIPLET=x64-linux VCPKG_DISABLE_METRICS=1"
