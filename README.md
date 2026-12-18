@@ -25,6 +25,15 @@ GeoTIFF and looking up an EPSG coordinate system using the bundled PROJ database
 If `PROJ_DATA` is already set, the package uses its search paths instead of
 overriding them with the bundled database.
 
+### Notebook demonstration
+
+The [moving-window notebook](examples/moving_window_demo.ipynb) maps a small
+ESA WorldCover crop, illustrates bounds and window footprints, and compares
+three metrics across window sizes and shapes. It includes a recorded
+`landscapemetrics` benchmark and instructions for an optional live rerun.
+Setup instructions cover local Jupyter and Google Colab; a compatible Pronto
+wheel is required because the package is not yet published on PyPI.
+
 ### Moving-window benchmark
 
 The optional benchmark compares Pronto Raster's array-backed and GeoTIFF-backed
