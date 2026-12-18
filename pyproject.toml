@@ -9,6 +9,10 @@ description = "Out-of-core moving-window analysis for raster data"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { file = "LICENCE.txt" }
+dependencies = [
+  "numpy>=1.26",
+  "xarray>=2024",
+]
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
@@ -23,7 +27,7 @@ CREATE_PRONTO_RASTER_BENCHMARK = "OFF"
 
 [tool.cibuildwheel]
 build = "cp312-*"
-test-command = "python \"{project}/tests/wheel_smoke.py\""
+test-command = "python -m pip install pytest && python -m pytest \"{project}/tests/test_moving_window_api.py\" -q && python \"{project}/tests/wheel_smoke.py\""
 
 [tool.cibuildwheel.windows]
 archs = ["AMD64"]

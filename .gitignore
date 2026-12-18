@@ -4,3 +4,5 @@ wheelhouse/
 __pycache__/
 *.py[cod]
 /build
+benchmarks/.worldcover-benchmark/
+.github/copilot-instructions.md

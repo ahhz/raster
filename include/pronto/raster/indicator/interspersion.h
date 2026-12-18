@@ -31,10 +31,15 @@ namespace pronto {
 
       interspersion() : m_total(0)
       {}
+
+      explicit interspersion(const std::optional<T>& nodata)
+        : m_total(0), m_nodata(nodata)
+      {}
       
       void add_sample(const edge_type& edge)
       {
-        if (edge.first != edge.second) {
+        if ((!m_nodata || (edge.first != *m_nodata && edge.second != *m_nodata))
+            && edge.first != edge.second) {
           ++m_edges[make_sorted_edge(edge)];
           ++m_total;
         }
@@ -42,7 +47,8 @@ namespace pronto {
 
       void subtract_sample(const edge_type& edge)
       {
-        if (edge.first != edge.second) {
+        if ((!m_nodata || (edge.first != *m_nodata && edge.second != *m_nodata))
+            && edge.first != edge.second) {
           
           auto i = m_edges.find(make_sorted_edge(edge));
 
@@ -77,7 +83,7 @@ namespace pronto {
         }
       }
 
-      optional<double> extract() const
+      std::optional<double> extract() const
       {
         double numerator = 0;
         std::set<T> categories;
@@ -110,6 +116,7 @@ namespace pronto {
       
       std::map<edge_type, int> m_edges;
       int m_total;
+      std::optional<T> m_nodata;
     };
 
     template<class T>
@@ -117,10 +124,18 @@ namespace pronto {
     {
     public:
       using indicator = interspersion<T>;
+      interspersion_generator() = default;
+      explicit interspersion_generator(const std::optional<T>& nodata)
+        : m_nodata(nodata)
+      {}
+
       indicator operator()() const
       {
-        return indicator{};
+        return indicator{m_nodata};
       }
+
+    private:
+      std::optional<T> m_nodata;
     };
   }
 } 

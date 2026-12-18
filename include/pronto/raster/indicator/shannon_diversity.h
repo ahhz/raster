@@ -12,6 +12,7 @@
 #include <pronto/raster/optional.h>
 
 #include <numeric>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -22,9 +23,6 @@ namespace pronto {
     {
       void increment(int index, double w)
       {
-        for (int i = static_cast<int>(counts.size()); i <= index; ++i)  {
-          counts.push_back(0);
-        }
         counts[index] += w;
       }
 
@@ -33,7 +31,7 @@ namespace pronto {
         counts[index] -= w;
       }
 
-      std::vector<double> counts;
+      std::map<int, double> counts;
     };
     struct shannon_diversity
     {
@@ -62,44 +60,44 @@ namespace pronto {
 
       void add_subtotal(const shannon_diversity& subtotal, const weight_type& w)
       {
-        const int n = static_cast<int>(subtotal.cv.counts.size());
-        for (int i = 0; i < n; ++i) {
-          add_sample(i, subtotal.cv.counts[i] * w);
+        for (const auto& [category, count] : subtotal.cv.counts) {
+          add_sample(category, count * w);
         }
       }
 
       void add_subtotal(const shannon_diversity& subtotal)
       {
-        const int n = static_cast<int>(subtotal.cv.counts.size());
-        for (int i = 0; i < n; ++i) {
-          add_sample(i, subtotal.cv.counts[i]);
+        for (const auto& [category, count] : subtotal.cv.counts) {
+          add_sample(category, count);
         }
       }
 
       void subtract_subtotal(const shannon_diversity& subtotal, const weight_type& w)
       {
-        const int n = static_cast<int>(subtotal.cv.counts.size());
-        for (int i = 0; i < n; ++i) {
-          subtract_sample(i, subtotal.cv.counts[i] * w);
+        for (const auto& [category, count] : subtotal.cv.counts) {
+          subtract_sample(category, count * w);
         }
       }
 
       void subtract_subtotal(const shannon_diversity& subtotal)
       {
-        const int n = static_cast<int>(subtotal.cv.counts.size());
-        for (int i = 0; i < n; ++i) {
-          subtract_sample(i, subtotal.cv.counts[i]);
+        for (const auto& [category, count] : subtotal.cv.counts) {
+          subtract_sample(category, count);
         }
       }
 
       double extract() const
       {
         double sum = 0;
-        sum = std::accumulate(cv.counts.begin(), cv.counts.end(), sum);
+        for (const auto& [category, count] : cv.counts) {
+          (void) category;
+          sum += count;
+        }
         double h = 0;
-        for (auto i : cv.counts) {
-          if (i > 0) {
-            const double pi = i / sum;
+        for (const auto& [category, count] : cv.counts) {
+          (void) category;
+          if (count > 0) {
+            const double pi = count / sum;
             h -= pi * std::log(pi);
           }
         }

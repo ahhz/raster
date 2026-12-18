@@ -15,12 +15,92 @@ See the [full documentation](./docs/raster.md) for details. Or try the new [webs
 ## Python package development
 
 The Python package is built with CMake, vcpkg, nanobind, and scikit-build-core.
-The native extension currently provides the packaging foundation; the Python
-moving-window API is being implemented in subsequent Release 0.1 steps.
+The Python package provides frozen `Square` / `Circle` window objects,
+`ShannonDiversity`, `Interspersion`, `Contagion`, and `MeanPatchSize`
+configuration objects, plus `pr.moving_window()` for NumPy, xarray, and
+GDAL raster inputs. Release 0.1 accepts pixel units only; map-unit windows and
+map-area patch-size units are planned for Release 0.2.
 The wheel build tests an installed wheel by writing and reading a compressed
 GeoTIFF and looking up an EPSG coordinate system using the bundled PROJ database.
 If `PROJ_DATA` is already set, the package uses its search paths instead of
 overriding them with the bundled database.
+
+### Moving-window benchmark
+
+The optional benchmark compares Pronto Raster's array-backed and GeoTIFF-backed
+Shannon-diversity paths with a straightforward NumPy reference. It downloads
+and reads a crop from the public [ESA WorldCover 2021 v200](https://esa-worldcover.org/en/data-access)
+COG for the benchmark rather than using generated random classes:
+
+```powershell
+python -m pip install rasterio matplotlib
+python benchmarks\benchmark_moving_window.py
+```
+
+The default run crops 1024 × 1024 pixels from the ESA WorldCover
+`N03E009` tile and tests 3-, 51-, and 101-pixel square windows. It writes
+timing data and a plot under `benchmarks\results\`. Before timing, it checks
+both Pronto paths against a vectorized NumPy reference; each timed call
+materializes the result with `np.asarray`.
+The downloaded tile and crop are cached under `benchmarks\.worldcover-benchmark\`.
+Dataset attribution: © ESA WorldCover project 2021 / Contains modified
+Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
+
+![ESA WorldCover moving-window benchmark](benchmarks/results/esa_worldcover_shannon_benchmark.png)
+
+### landscapemetrics comparison
+
+The optional cross-tool comparison requires R and the `terra` and
+`landscapemetrics` packages:
+
+```powershell
+Rscript -e "install.packages(c('terra', 'landscapemetrics'))"
+python benchmarks\compare_landscapemetrics.py
+```
+
+The commands assume `Rscript` is on `PATH`; otherwise use its full executable
+path for package installation and pass it with `--rscript`.
+The default comparison uses a 128 × 128 crop and 3-, 51-, and 101-pixel
+square windows, with three timing repeats. `window_lsm()` is substantially
+slower on larger rasters, so this comparison uses a smaller crop than the
+1024 × 1024 Pronto benchmark.
+It checks numerical agreement only where the complete window is inside the
+raster; `landscapemetrics` computes partial windows at raster edges, unlike
+Pronto's strict-edge mode. Each timed result is materialized before the timer
+stops. The CSV and plot are in `benchmarks\results\`.
+The comparison used `landscapemetrics` 2.2.1 and `terra` 1.9.62; maximum
+absolute deviation on compared cells was below 6e-8. See the [comparison
+CSV](benchmarks/results/landscapemetrics_shannon_comparison.csv) and
+[plot](benchmarks/results/landscapemetrics_shannon_comparison.png).
+
+For circular Shannon windows, or square and circular interspersion and mean
+patch size:
+
+```powershell
+python benchmarks\compare_landscapemetrics.py --shape circle
+python benchmarks\compare_landscapemetrics_metrics.py
+python benchmarks\compare_landscapemetrics_metrics.py --shape circle
+```
+
+The circular comparison uses radii 1, 25, and 50 pixels (bounding widths
+3, 51, and 101); results are in the [CSV](benchmarks/results/landscapemetrics_shannon_comparison_circle.csv)
+and [plot](benchmarks/results/landscapemetrics_shannon_comparison_circle.png).
+The [metric comparison CSV](benchmarks/results/landscapemetrics_metrics_comparison.csv)
+and [plot](benchmarks/results/landscapemetrics_metrics_comparison.png) contain
+square-window timings and numerical differences. IJI is divided by 100 to
+match Pronto's 0–1 scale; on this crop, its defined values agree within
+4e-8. Both patch comparisons use 4-connectivity, and the R calculation uses
+an artificial 100 × 100-unit cell resolution to express one cell as one hectare.
+However, patch sizes are **not equivalent**: Pronto uses whole-source patch
+areas, whereas `landscapemetrics` relabels patches within each window.
+Consequently their patch-size timings are not like-for-like.
+
+The [circular metric CSV](benchmarks/results/landscapemetrics_metrics_comparison_circle.csv)
+and [plot](benchmarks/results/landscapemetrics_metrics_comparison_circle.png)
+use the same crop and window diameters, with three timed repetitions.
+Circular interspersion agrees within 4e-8 on cells defined by both tools;
+their defined-cell masks also agree on complete windows. The patch-size
+semantic and timing caveat above applies to circular windows as well.
 
 Install CMake 3.26 or newer, a C++20 compiler, Python 3.12+, and vcpkg.
 Bootstrap vcpkg once with `bootstrap-vcpkg.bat` if `vcpkg.exe` is not already

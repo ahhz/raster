@@ -98,6 +98,7 @@ set(pronto_raster_indicator_files
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/indicator/interspersion.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/indicator/map_window.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/indicator/mean.h
+	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/indicator/mean_patch_size.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/indicator/most_common_class.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/indicator/patch_weighted_shape_index.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/indicator/shannon_diversity.h)

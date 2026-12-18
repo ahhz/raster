@@ -20,18 +20,16 @@
 namespace pronto {
   namespace raster {
 
-    template<class>
+    template<class, class>
     class pair_proxy;
 
-    template<class R1, class R2>
-    class pair_proxy< std::pair<R1, R2> > 
+    template<class R1, class R2, class V1, class V2>
+    class pair_proxy<std::pair<R1, R2>, std::pair<V1, V2>>
     {
     public:
       
       using reference_type = std::pair<R1, R2>;
-      using value_type_1 = typename R1::value_type;
-      using value_type_2 = typename R2::value_type;
-      using value_type = std::pair< value_type_1, value_type_2>; 
+      using value_type = std::pair<V1, V2>;
       
       pair_proxy(reference_type&& r) : m_ref(std::move(r))
       {};
@@ -41,7 +39,7 @@ namespace pronto {
       
       value_type get() const
       {
-        return std::pair(static_cast<value_type_1>(m_ref.first), static_cast<value_type_2>(m_ref.second));
+        return value_type(static_cast<V1>(m_ref.first), static_cast<V2>(m_ref.second));
       }
 
       void put(const value_type& v) 
@@ -61,8 +59,8 @@ namespace pronto {
       using value_type_1 = std::iter_value_t<I1>;
       using value_type_2 = std::iter_value_t<I2>;
       using reference_pair = std::pair<reference_1, reference_2>;
-      using reference = put_get_proxy_reference<pair_proxy<reference_pair> >;
       using value_type = std::pair<value_type_1, value_type_2>;
+      using reference = put_get_proxy_reference<pair_proxy<reference_pair, value_type>>;
       static const bool is_mutable = false;
       static const bool is_single_pass = false;
 
@@ -91,7 +89,8 @@ namespace pronto {
       
       reference dereference() const
       {
-        return reference(pair_proxy< reference_pair>(std::pair(*m_iters.first, *m_iters.second)));
+        return reference(pair_proxy<reference_pair, value_type>(
+          reference_pair(*m_iters.first, *m_iters.second)));
       }
 
       bool equal_to(const pair_raster_iterator& b) const

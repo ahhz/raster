@@ -16,6 +16,7 @@
 #include <pronto/raster/reference_proxy.h>
 #include <pronto/raster/traits.h>
 
+#include <algorithm>
 #include <cassert>
 #include <memory>
 #include <type_traits>
@@ -74,7 +75,7 @@ namespace pronto {
           m_stretch_size = m_view->length_of_stretch(m_stretch); 
           m_index_in_stretch = 0;
 
-          if (!m_view->is_padding(m_stretch))
+          if (m_stretch_size != 0 && !m_view->is_padding(m_stretch))
           {
             if (m_core_iter_position == iter_pos::behind)
             {
@@ -194,7 +195,10 @@ namespace pronto {
         m_core_iter_position = iter_pos::behind;   
         m_stretch = m_view->num_stretches()-1;
         m_stretch_size = m_view->length_of_stretch(m_stretch);
-        m_iter = --iter;
+        m_iter = iter;
+        if (m_view->m_core_rows > 0 && m_view->m_core_cols > 0) {
+          --m_iter;
+        }
         m_index_in_stretch = m_stretch_size;
       }
 
@@ -310,19 +314,19 @@ namespace pronto {
           && rows >= 0
         && cols >= 0);
 
-        int leading_rows = std::max(0, m_leading_rows - start_row);
-        int leading_cols = std::max(0, m_leading_cols - start_col);
+        int leading_rows = std::clamp(m_leading_rows - start_row, 0, rows);
+        int leading_cols = std::clamp(m_leading_cols - start_col, 0, cols);
 
-        int trailing_rows = std::max(0, m_trailing_rows 
-          - (m_rows - start_row - rows) );
-        int trailing_cols = std::max(0, m_trailing_cols 
-          - (m_cols - start_col - cols) );
+        int trailing_rows = std::clamp(m_trailing_rows
+          - (m_rows - start_row - rows), 0, rows - leading_rows);
+        int trailing_cols = std::clamp(m_trailing_cols
+          - (m_cols - start_col - cols), 0, cols - leading_cols);
 
         int core_rows = std::max(0, rows - leading_rows - trailing_rows);
         int core_cols = std::max(0, cols - leading_cols - trailing_cols);
 
-        int first_core_row = std::max(0, start_row - m_leading_rows);
-        int first_core_col = std::max(0, start_col - m_leading_cols);
+        int first_core_row = std::clamp(start_row - m_leading_rows, 0, m_core_rows);
+        int first_core_col = std::clamp(start_col - m_leading_cols, 0, m_core_cols);
 
         return padded_raster_view<typename traits<Raster>::sub_raster>(
           m_raster.sub_raster

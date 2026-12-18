@@ -42,6 +42,7 @@ namespace pronto {
       int m_area;
       int m_perimeter;
       int m_category;
+      int m_id;
     };
   
     struct patch_info_lookup
@@ -58,7 +59,7 @@ namespace pronto {
     
       std::optional<patch_info> operator()(int index) const
       {
-        if(index  != -1){
+        if(index >= 0){
           return (*m_patch_info)[index];
         } else{
           return std::nullopt;
@@ -191,7 +192,12 @@ namespace pronto {
             auto index_coord = index(coord);
             if (index_begin[index_coord] == nodata) {
 
-              int this_val = raster_begin[index_coord];
+              const auto& source_value = raster_begin[index_coord];
+              if (!recursive_is_initialized(source_value)) {
+                index_begin[index_coord] = -2;
+                continue;
+              }
+              int this_val = static_cast<int>(recursive_get_value(source_value));
               int this_area = 1;
               int this_perim = 0;
               int this_index = static_cast<int>(m_patch_info->size());
@@ -204,7 +210,11 @@ namespace pronto {
               auto rook_lambda = [&]()
               {
                 auto index_nb = index(nb);
-                if (raster_begin[index_nb] != this_val) {
+                const auto& neighbor_value = raster_begin[index_nb];
+                if (!recursive_is_initialized(neighbor_value)) {
+                  ++this_perim;
+                }
+                else if (recursive_get_value(neighbor_value) != this_val) {
                   ++this_perim;
                 }
                 else if (index_begin[index_nb] == nodata) {
@@ -217,7 +227,9 @@ namespace pronto {
               auto queen_lambda = [&]()
               {
                 auto index_nb = index(nb);
-                if (raster_begin[index_nb] == this_val
+                const auto& neighbor_value = raster_begin[index_nb];
+                if (recursive_is_initialized(neighbor_value)
+                  && recursive_get_value(neighbor_value) == this_val
                   && index_begin[index_nb] == nodata) {
                   cell_stack.push_back(nb);
                   ++this_area;
@@ -253,6 +265,7 @@ namespace pronto {
               patch.m_area = this_area;
               patch.m_perimeter = this_perim;;
               patch.m_category = this_val;
+              patch.m_id = this_index;
 
               m_patch_info->push_back(patch);
             } // if

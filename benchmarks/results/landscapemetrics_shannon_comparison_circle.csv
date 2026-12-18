@@ -1,0 +1,4 @@
+crop_size_pixels,window_shape,window_width_pixels,window_cells,raster_cells,repeats,valid_output_cells,comparison_domain,landscapemetrics_seconds,pronto_geotiff_seconds,max_abs_error,landscapemetrics_version,terra_version
+128,circle,3,5,16384,3,15876,complete strict-valid windows; edges excluded,14.11,0.014275199995609,2.930892062380508e-08,2.2.1,1.9.62
+128,circle,51,1961,16384,3,6084,complete strict-valid windows; edges excluded,25.77,0.11525089999486227,5.946844972015697e-08,2.2.1,1.9.62
+128,circle,101,7845,16384,3,784,complete strict-valid windows; edges excluded,114.65,0.279555100001744,2.978652902108081e-08,2.2.1,1.9.62
