@@ -60,7 +60,7 @@ namespace pronto {
       {
         m_kernel_radius = static_cast<int>(max_radius); // floor
         int kernel_size = 2 * m_kernel_radius + 1;
-        m_kernel = ra.allocate<WeightType>(kernel_size, kernel_size);
+        m_kernel = ra.template allocate<WeightType>(kernel_size, kernel_size);
         auto i = m_kernel.begin();
         for (int row = 0; row < kernel_size; ++row) {
           for (int col = 0; col < kernel_size; ++col, ++i) {
@@ -72,7 +72,7 @@ namespace pronto {
         }
       }
       int m_kernel_radius;
-      using kernel_type = decltype(std::declval<RasterAllocator>().allocate<double>(int{}, int{}));
+      using kernel_type = decltype(std::declval<RasterAllocator>().template allocate<WeightType>(int{}, int{}));
       kernel_type m_kernel;
     };
     /*

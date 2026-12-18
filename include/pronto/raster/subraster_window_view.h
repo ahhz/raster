@@ -244,8 +244,8 @@ namespace pronto {
       }
 
     private:
-      friend class iterator;
-      friend class const_iterator;
+      friend iterator;
+      friend const_iterator;
       int window_rows() const
       {
         return m_window_rows_before + m_window_rows_after + 1;

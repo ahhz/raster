@@ -88,7 +88,7 @@ namespace pronto {
     
      
     private:
-      friend class view_type;
+      friend view_type;
       
       void find_begin(const view_type& view)
       {

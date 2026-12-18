@@ -38,8 +38,8 @@ namespace pronto{
         --m_count;
       }
 
-      template<typename Weight>
-      void add_subtotal(const count& subtotal, const Weight& w)
+      template<typename SubtotalWeight>
+      void add_subtotal(const count& subtotal, const SubtotalWeight& w)
       {
         m_count += subtotal.m_count * w;
       }
@@ -49,8 +49,8 @@ namespace pronto{
         m_count += subtotal.m_count;
       }
 
-      template<typename Weight>
-      void subtract_subtotal(const count& subtotal, const Weight& w)
+      template<typename SubtotalWeight>
+      void subtract_subtotal(const count& subtotal, const SubtotalWeight& w)
       {
         m_count -= subtotal.m_count * w;
       }

@@ -37,7 +37,6 @@ namespace pronto {
       using indicator = typename IndicatorGenerator::indicator;
 
     private:
-      using indicator = typename IndicatorGenerator::indicator;
       using view_type = circular_edge_window_view<Raster, IndicatorGenerator>;
       using padded_edges_view =
         padded_raster_view <
@@ -56,7 +55,7 @@ namespace pronto {
     public:
       using value_type = indicator;
       using reference = const indicator&;
-      using difference_type = void;
+      using difference_type = std::ptrdiff_t;
       using pointer = void;
       using iterator_category = std::input_iterator_tag;
 
@@ -119,7 +118,7 @@ namespace pronto {
       
      
     private:
-      friend class view_type;
+      friend view_type;
       
       void find_begin(const view_type& view)
       {

@@ -42,6 +42,7 @@ bool test_moving_window()
   auto w3 = pr::moving_window_indicator(a, pr::edge_circle(1.5), pr::edge_density_generator<int>{});
   static_assert(pr::RasterConcept<decltype(w3)>);
   static_assert(std::ranges::input_range<decltype(w3)>);
+  static_assert(std::input_iterator<decltype(std::get<0>(w3.m_rasters).begin())>);
 
   auto w4 = pr::moving_window_indicator(a, pr::edge_square(1.5), pr::edge_density_generator<int>{});
   static_assert(std::ranges::sized_range<decltype(w4)>);
@@ -67,6 +68,16 @@ bool test_moving_window()
 
 TEST(RasterTest, MovingWindowIndicator) {
   EXPECT_TRUE(test_moving_window());
+}
+
+TEST(RasterTest, WeightedWindowWithFloatWeights) {
+  GDALAllRegister();
+  pr::weighted_window<pr::default_raster_allocator, float> window(
+    1.0, [](double distance) { return static_cast<float>(distance + 0.5); });
+  static_assert(std::is_same_v<decltype(window.m_kernel), pr::gdal_raster_view<float>>);
+  auto center = window.m_kernel.begin() + 4;
+  EXPECT_FLOAT_EQ(*center, 0.5f);
+  EXPECT_FLOAT_EQ(*(center + 1), 1.5f);
 }
 
 TEST(RasterTest, CircularInterspersion) {
