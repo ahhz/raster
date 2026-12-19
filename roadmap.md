@@ -8,7 +8,7 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 ## Release 0.4 — Core Moving-Window Engine & Python Package
 **Goal:** Deliver a rock-solid, pip-installable Python package capable of computing patch, composition, and edge metrics over large rasters using unweighted `Square` and `Circle` windows, with explicit `source_bounds` and `target_bounds` control.
 
-**Versioning:** The latest existing GitHub release is [0.3](https://github.com/ahhz/raster/releases/tag/0.3), so this release targets 0.4.0. The Python, CMake, and vcpkg metadata still say 0.1.0 and must be aligned before publication.
+**Versioning:** The latest existing GitHub release is [0.3](https://github.com/ahhz/raster/releases/tag/0.3), so this release targets 0.4.0.
 
 **Release 0.4 unit scope:** Accept pixel units only. Map-unit windows and map/area-based patch-size units are deferred to Release 0.5.
 
@@ -104,7 +104,7 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
   - [x] Fix padded-iterator crashes in circular interspersion and circular mean patch size; add native and Python regression tests.
   - [x] Benchmark circular interspersion and mean patch size against `landscapemetrics`, accounting for their metric semantics. See [CSV results](./benchmarks/results/landscapemetrics_metrics_comparison_circle.csv) and [plot](./benchmarks/results/landscapemetrics_metrics_comparison_circle.png).
 - [ ] **Release**
-  - Align Python, CMake, vcpkg and documentation version references with 0.4.0, then rebuild and retest the distribution artifacts.
+  - Rebuild and retest the 0.4.0 distribution artifacts after aligning Python, CMake, vcpkg and documentation version references.
   - Publish v0.4.0 to PyPI only after the pre-publication findings are addressed and release readiness and timing are agreed; benchmark publication is not a prerequisite at this stage.
 
 ### Immediate Next Steps
@@ -115,7 +115,7 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 3. **Strengthen wheel validation**
    - Run the skipped file-backed tests and test existing wheels on newer supported CPython versions.
 4. **Prepare the release**
-   - Align version metadata and defer publication until release readiness and timing are agreed.
+   - Verify the 0.4.0 distribution artifacts and defer publication until release readiness and timing are agreed.
 
 ---
 

@@ -18,8 +18,8 @@ The Python package is built with CMake, vcpkg, nanobind, and scikit-build-core.
 The Python package provides frozen `Square` / `Circle` window objects,
 `ShannonDiversity`, `Interspersion`, `Contagion`, and `MeanPatchSize`
 configuration objects, plus `pr.moving_window()` for NumPy, xarray, and
-GDAL raster inputs. Release 0.1 accepts pixel units only; map-unit windows and
-map-area patch-size units are planned for Release 0.2.
+GDAL raster inputs. Release 0.4 accepts pixel units only; map-unit windows and
+map-area patch-size units are planned for Release 0.5.
 The wheel build tests an installed wheel by writing and reading a compressed
 GeoTIFF and looking up an EPSG coordinate system using the bundled PROJ database.
 If `PROJ_DATA` is already set, the package uses its search paths instead of
