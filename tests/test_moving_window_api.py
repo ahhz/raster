@@ -316,6 +316,24 @@ def test_float16_input_and_invalid_class_values():
         pr.moving_window(np.array([[1.5]], dtype=np.float16), pr.Square(1), "shdi")
 
 
+@pytest.mark.parametrize("dtype", ["<f2", ">f2"])
+def test_float16_special_values(dtype):
+    values = np.array([[-65504, -1, -0.0, 0, 1, 65504, np.nan]], dtype=dtype)
+    result = pr.moving_window(values, pr.Circle(1), "shdi")
+    expected = pr.moving_window(values.astype(np.float64), pr.Circle(1), "shdi")
+    np.testing.assert_allclose(result, expected)
+    xr = pytest.importorskip("xarray")
+    for index in (0, 1, 4, 5):
+        source = xr.DataArray(values, attrs={"nodata": float(values[0, index])})
+        actual = np.asarray(pr.moving_window(source, pr.Square(1), "shdi"))
+        expected = np.zeros(values.shape)
+        expected[0, index] = expected[0, 6] = -9999
+        np.testing.assert_array_equal(actual, expected)
+    for value in (np.nextafter(np.float16(0), np.float16(1)), np.inf, -np.inf):
+        with pytest.raises(ValueError, match="Int32 class"):
+            pr.moving_window(np.array([[value]], dtype=dtype), pr.Square(1), "shdi")
+
+
 @pytest.mark.parametrize("dtype", [">i2", ">i4", ">i8", ">f2", ">f4", ">f8"])
 def test_non_native_byte_order_input(dtype):
     values = np.array([[1, 2, 1], [2, 3, 2], [1, 2, 1]], dtype=dtype)[:, ::-1]

@@ -109,6 +109,22 @@ struct class_value {
     }
 };
 
+double half_to_double(uint16_t bits) {
+    // IEEE binary16 uses a 10-bit fraction and an exponent bias of 15.
+    const unsigned exponent = (bits >> 10) & 0x1f;
+    const unsigned fraction = bits & 0x3ff;
+    double magnitude;
+    if (exponent == 0x1f) {
+        magnitude = fraction ? std::numeric_limits<double>::quiet_NaN()
+                             : std::numeric_limits<double>::infinity();
+    } else {
+        const unsigned significand = fraction | (exponent ? 0x400 : 0);
+        const int power = exponent ? static_cast<int>(exponent) - 25 : -24;
+        magnitude = std::ldexp(static_cast<double>(significand), power);
+    }
+    return bits & 0x8000 ? -magnitude : magnitude;
+}
+
 struct buffer_class_value {
     buffer_format format;
     class_value convert;
@@ -125,7 +141,7 @@ struct buffer_class_value {
         double value;
         if (format.kind == buffer_kind::floating) {
             if (format.bytes == 2)
-                value = std::bit_cast<float>(CPLHalfToFloat(static_cast<uint16_t>(raw)));
+                value = half_to_double(static_cast<uint16_t>(raw));
             else if (format.bytes == 4)
                 value = std::bit_cast<float>(static_cast<uint32_t>(raw));
             else
