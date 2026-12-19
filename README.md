@@ -25,6 +25,42 @@ GeoTIFF and looking up an EPSG coordinate system using the bundled PROJ database
 If `PROJ_DATA` is already set, the package uses its search paths instead of
 overriding them with the bundled database.
 
+### Moving-window outputs
+
+`moving_window` computes eagerly. By default it returns a NumPy array, or an
+xarray DataArray for an xarray input. Choose an output explicitly when needed:
+
+```python
+import pronto_raster as pr
+
+array = pr.moving_window("landcover.tif", pr.Circle(5), "shdi", output="numpy")
+data_array = pr.moving_window("landcover.tif", pr.Square(11), "intersp", output="xarray")
+path = pr.moving_window(
+    "landcover.tif", pr.Circle(5), "area_mn",
+    output="geotiff", out_path="mean_patch.tif",
+)
+```
+
+GeoTIFF output is single-band, uses `-9999` as NoData, and returns a `Path`.
+It inherits the input's geotransform and CRS. For an input without both, supply
+`model="reference.tif"`: the model must have both spatial properties and the
+same dimensions as the input. Its georeferencing also determines how bounds
+are interpreted. For xarray inputs, spatial metadata is read from the
+`geo_transform` (or `transform`) attribute as six GDAL-order coefficients
+and the `crs` attribute as a GDAL-recognized CRS string. Bounds are
+`(xmin, ymin, xmax, ymax)` in map coordinates when a geotransform is present,
+or pixel coordinates otherwise. Only north-up, non-rotated rasters are supported.
+
+Explicit GeoTIFF output streams results instead of allocating a full output
+array. Array inputs are wrapped without a full input copy where possible;
+converting other inputs to NumPy, including Dask-backed xarray values, may
+materialize them. Broadcast arrays with zero-stride dimensions are not yet
+supported; make a copy before passing them. Do not mutate an input array while
+it is being processed.
+Mean-patch metrics still label patches across the selected source domain.
+The legacy file-input `out_path` form continues to write and return an array;
+in-memory inputs require explicit `output="geotiff"` to write a file.
+
 ### Notebook demonstration
 
 The [moving-window notebook](examples/moving_window_demo.ipynb) maps a small

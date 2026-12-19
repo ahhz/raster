@@ -44,6 +44,7 @@ namespace pronto
         case GDT_UInt16:   set_accessors<uint16_t>(access_type);   break;
         case GDT_Int32:    set_accessors<int32_t>(access_type);    break;
         case GDT_UInt32:   set_accessors<uint32_t>(access_type);   break;
+        case GDT_UInt64:   set_accessors<uint64_t>(access_type);   break;
         case GDT_Float32:  set_accessors<float>(access_type);      break;
         case GDT_Float64:  set_accessors<double>(access_type);     break;
           // Complex numbers not currently supported

@@ -150,6 +150,17 @@ def _pixel_area_scale(metric, geotransform=None) -> float:
     return 1.0
 
 
+def _validate_geotransform(geotransform):
+    try:
+        values = tuple(float(value) for value in geotransform)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("geotransform must contain six numeric values") from exc
+    if (len(values) != 6 or not all(math.isfinite(value) for value in values) or
+            values[2] != 0 or values[4] != 0 or values[1] <= 0 or values[5] >= 0):
+        raise ValueError("only north-up, non-rotated geotransforms are supported")
+    return values
+
+
 def _bounds_as_pixels(bounds, geotransform, rows, cols):
     if bounds is None:
         return []
@@ -183,6 +194,41 @@ def _bounds_as_pixels(bounds, geotransform, rows, cols):
     ]
 
 
+def _output_spatial_reference(rows, cols, geotransform, crs, model):
+    if geotransform is not None and len(geotransform) == 6 and crs:
+        return list(geotransform), str(crs)
+    if model is None:
+        raise ValueError("GeoTIFF output requires a georeferenced input or model")
+    model_rows, model_cols, transform, projection = _pronto_core._raster_metadata(str(model))
+    if (model_rows, model_cols) != (rows, cols):
+        raise ValueError("model dimensions must match the input raster")
+    if len(transform) != 6 or not projection:
+        raise ValueError("model must have a geotransform and CRS")
+    return transform, projection
+
+
+def _xarray_output(values, metric, *, dims=None, coords=None, attrs=None):
+    import xarray as xr
+    attrs = dict(attrs or {})
+    attrs["nodata"] = -9999.0
+    if "_FillValue" in attrs:
+        attrs["_FillValue"] = -9999.0
+    return xr.DataArray(
+        values,
+        dims=dims if dims is not None else ("y", "x"),
+        coords=coords,
+        name=_metric_output_name(metric),
+        attrs=attrs,
+    )
+
+
+def _same_file(first, second):
+    first, second = Path(first), Path(second)
+    return first.resolve() == second.resolve() or (
+        first.exists() and second.exists() and first.samefile(second)
+    )
+
+
 def moving_window(
     raster,
     window,
@@ -192,9 +238,33 @@ def moving_window(
     target_bounds=None,
     edge_mode="partial",
     out_path=None,
+    output=None,
+    model=None,
 ):
+    """Calculate a metric, returning an array or writing a single-band GeoTIFF.
+
+    ``output`` may be ``"numpy"``, ``"xarray"``, or ``"geotiff"``.
+    The default preserves the input-dependent return type and legacy out_path
+    behavior. GeoTIFF output returns a Path and requires spatial metadata from
+    the input or from a same-sized georeferenced model raster.
+    """
     if edge_mode not in ("strict", "partial"):
         raise ValueError("edge_mode must be 'strict' or 'partial'")
+    if output not in (None, "numpy", "xarray", "geotiff"):
+        raise ValueError("output must be 'numpy', 'xarray', or 'geotiff'")
+    if output == "geotiff" and out_path is None:
+        raise ValueError("output='geotiff' requires out_path")
+    if output in ("numpy", "xarray") and out_path is not None:
+        raise ValueError("out_path requires output='geotiff' or the default output")
+    if model is not None and output != "geotiff":
+        raise ValueError("model is only supported for GeoTIFF output")
+    if out_path is not None:
+        if not os.fspath(out_path) or Path(out_path).is_dir():
+            raise ValueError("out_path must be a file path")
+        if isinstance(raster, (str, Path)) and _same_file(raster, out_path):
+            raise ValueError("output path must differ from the input raster")
+        if model is not None and _same_file(model, out_path):
+            raise ValueError("output path must differ from the model raster")
     if isinstance(raster, (str, Path)):
         return _moving_window_file(
             raster,
@@ -204,6 +274,8 @@ def moving_window(
             target_bounds=target_bounds,
             edge_mode=edge_mode,
             out_path=out_path,
+            output=output,
+            model=model,
         )
 
     try:
@@ -215,7 +287,8 @@ def moving_window(
     nodata = None
     xarray_dims = None
     xarray_coords = None
-    xarray_name = None
+    xarray_attrs = None
+    crs = None
 
     if raster.__class__.__module__.startswith("xarray"):
         geotransform = raster.attrs.get("geo_transform")
@@ -224,7 +297,8 @@ def moving_window(
             nodata = raster.attrs.get("_FillValue")
         xarray_dims = raster.dims
         xarray_coords = raster.coords
-        xarray_name = raster.name
+        xarray_attrs = dict(raster.attrs)
+        crs = raster.attrs.get("crs")
         values = np.asarray(raster.values)
     else:
         values = np.asarray(raster)
@@ -235,13 +309,18 @@ def moving_window(
         raise TypeError("raster dtype must be numeric")
 
     rows, cols = values.shape
+    if out_path is not None and output is None:
+        raise NotImplementedError("File output for in-memory rasters requires output='geotiff'")
     if geotransform is None:
         geotransform = raster.attrs.get("transform") if hasattr(raster, "attrs") else None
-        if geotransform is not None:
-            try:
-                geotransform = tuple(float(v) for v in geotransform)
-            except (TypeError, ValueError):
-                geotransform = None
+    if geotransform is not None:
+        geotransform = _validate_geotransform(geotransform)
+    output_transform, output_projection = [], ""
+    if output == "geotiff":
+        output_transform, output_projection = _output_spatial_reference(
+            rows, cols, geotransform, crs, model
+        )
+        geotransform = _validate_geotransform(output_transform)
     if target_bounds == "valid":
         if source_bounds is None:
             raise ValueError("target_bounds='valid' requires source_bounds")
@@ -273,22 +352,17 @@ def moving_window(
         target_pixels = []
     elif target_bounds_were_pixels:
         target_pixels = [
-            max(0, int(target_bounds[1])),
             max(0, int(target_bounds[0])),
-            min(rows, int(target_bounds[3])),
-            min(cols, int(target_bounds[2])),
+            max(0, int(target_bounds[1])),
+            min(rows, int(target_bounds[2])),
+            min(cols, int(target_bounds[3])),
         ]
     else:
         target_pixels = _bounds_as_pixels(target_bounds, geotransform, rows, cols)
 
-    values = np.ascontiguousarray(values, dtype=np.float64)
-    if np.issubdtype(values.dtype, np.floating) and nodata is None:
-        nan_mask = np.isnan(values)
-        if np.any(nan_mask):
-            nodata = float("nan")
     native_nodata = None if nodata is None else float(nodata)
 
-    output = _pronto_core._moving_window_array(
+    result = _pronto_core._moving_window_array(
         values,
         native_metric,
         shape_name,
@@ -299,29 +373,25 @@ def moving_window(
         target_pixels,
         native_nodata,
         area_scale,
+        str(out_path) if output == "geotiff" else "",
+        output_transform,
+        output_projection,
     )
 
-    if out_path is not None:
-        raise NotImplementedError("File output for in-memory rasters is not implemented yet")
-
-    if xarray_dims is not None:
-        try:
+    if output == "geotiff":
+        return Path(out_path)
+    if output == "xarray" or (output is None and xarray_dims is not None):
+        if output is None:
             import xarray as xr
-            return xr.DataArray(
-                output,
-                dims=xarray_dims,
-                coords=xarray_coords,
-                name=_metric_output_name(metric),
-                attrs=dict(raster.attrs),
-            )
-        except ImportError:
-            pass
-
-    return output
+            return xr.DataArray(result, dims=xarray_dims, coords=xarray_coords,
+                                name=_metric_output_name(metric), attrs=xarray_attrs)
+        return _xarray_output(result, metric, dims=xarray_dims, coords=xarray_coords,
+                              attrs=xarray_attrs)
+    return result
 
 
 def _moving_window_file(raster, window, metric, *, source_bounds,
-                        target_bounds, edge_mode, out_path):
+                        target_bounds, edge_mode, out_path, output, model):
     if window.unit == "map":
         raise NotImplementedError("Map-unit windows for file rasters require geotransform metadata")
     metric = _coerce_metric(metric)
@@ -334,15 +404,20 @@ def _moving_window_file(raster, window, metric, *, source_bounds,
     )
     connectivity = metric.connectivity if isinstance(metric, MeanPatchSize) else 4
     area_scale = 1.0
-    source_vector = list(source_bounds) if source_bounds is not None and target_bounds != "valid" else []
+    source_vector = list(source_bounds) if source_bounds is not None else []
     target_vector = list(target_bounds) if target_bounds is not None and target_bounds != "valid" else []
     if target_bounds == "valid":
         if source_bounds is None:
             raise ValueError("target_bounds='valid' requires source_bounds")
-        xmin, ymin, xmax, ymax = source_bounds
-        radius_map = window_size
-        target_vector = [xmin + radius_map, ymin + radius_map,
-                         xmax - radius_map, ymax - radius_map]
+    output_transform, output_projection = [], ""
+    metadata = None
+    if output in ("xarray", "geotiff"):
+        metadata = _pronto_core._raster_metadata(str(raster))
+    if output == "geotiff":
+        rows, cols, transform, projection = metadata
+        output_transform, output_projection = _output_spatial_reference(
+            rows, cols, transform, projection, model
+        )
     result = _pronto_core._moving_window_file(
         str(raster),
         "" if out_path is None else str(out_path),
@@ -355,7 +430,21 @@ def _moving_window_file(raster, window, metric, *, source_bounds,
         target_vector,
         None,
         area_scale,
+        output != "geotiff",
+        output_transform,
+        output_projection,
+        target_bounds == "valid",
     )
+    if output == "geotiff":
+        return Path(out_path)
+    if output == "xarray":
+        _, _, transform, projection = metadata
+        attrs = {}
+        if transform:
+            attrs["geo_transform"] = tuple(transform)
+        if projection:
+            attrs["crs"] = projection
+        return _xarray_output(result, metric, attrs=attrs)
     return result
 
 

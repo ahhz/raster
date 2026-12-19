@@ -31,6 +31,57 @@ def _read_tiff_tags(path):
     return byte_order, tags
 
 
+def _read_float64_tiff(path):
+    byte_order, tags = _read_tiff_tags(path)
+    data = path.read_bytes()
+
+    def values(tag):
+        field_type, count, raw = tags[tag]
+        code = {3: "H", 4: "I"}[field_type]
+        return struct.unpack(byte_order + str(count) + code, raw)
+
+    assert values(259) == (1,)
+    rows, cols = values(257)[0], values(256)[0]
+    contents = b"".join(
+        data[offset : offset + count]
+        for offset, count in zip(values(273), values(279))
+    )
+    return np.array(struct.unpack(byte_order + str(rows * cols) + "d", contents)).reshape(rows, cols)
+
+
+def _replace_float64_tiff_values(path, array):
+    byte_order, tags = _read_tiff_tags(path)
+    def values(tag):
+        field_type, count, raw = tags[tag]
+        return struct.unpack(byte_order + str(count) + {3: "H", 4: "I"}[field_type], raw)
+    data = bytearray(path.read_bytes())
+    pixels = np.asarray(array, dtype=np.dtype(byte_order + "f8")).tobytes()
+    position = 0
+    for offset, count in zip(values(273), values(279)):
+        data[offset : offset + count] = pixels[position : position + count]
+        position += count
+    assert position == len(pixels)
+    path.write_bytes(data)
+
+
+def _write_unreferenced_tiff(path, array):
+    rows, cols = array.shape
+    entries = [
+        (256, 4, cols), (257, 4, rows), (258, 3, 64), (259, 3, 1),
+        (262, 3, 1), (273, 4, 0), (277, 3, 1), (278, 4, rows),
+        (279, 4, rows * cols * 8), (284, 3, 1), (339, 3, 3),
+    ]
+    pixel_offset = 8 + 2 + len(entries) * 12 + 4
+    data = bytearray(b"II" + struct.pack("<HIH", 42, 8, len(entries)))
+    for tag, field_type, value in entries:
+        if tag == 273:
+            value = pixel_offset
+        data.extend(struct.pack("<HHII", tag, field_type, 1, value))
+    data.extend(struct.pack("<I", 0))
+    data.extend(np.asarray(array, dtype="<f8").tobytes())
+    path.write_bytes(data)
+
+
 def test_window_and_metric_configuration_validation():
     with pytest.raises(ValueError):
         pr.Square(0)
@@ -247,11 +298,43 @@ def test_source_and_target_bounds_clip_output_independently():
     assert np.array_equal(result, expected)
 
 
-@pytest.mark.parametrize("dtype", [np.int8, np.uint16, np.int32])
+@pytest.mark.parametrize("dtype", [
+    np.int8, np.int16, np.int32, np.int64, np.uint8, np.uint16, np.uint32,
+    np.uint64, np.float32, np.float64,
+])
 def test_integer_input_types(dtype):
     values = np.array([[1, 2], [2, 1]], dtype=dtype)
     result = pr.moving_window(values, pr.Square(1), "shdi")
     assert np.array_equal(result, np.zeros(values.shape))
+
+
+def test_float16_input_and_invalid_class_values():
+    values = np.array([[1, 2], [2, np.nan]], dtype=np.float16)
+    result = pr.moving_window(values, pr.Square(1), "shdi")
+    np.testing.assert_array_equal(result, [[0, 0], [0, -9999]])
+    with pytest.raises(ValueError, match="Int32 class"):
+        pr.moving_window(np.array([[1.5]], dtype=np.float16), pr.Square(1), "shdi")
+
+
+@pytest.mark.parametrize("dtype", [">i2", ">i4", ">i8", ">f2", ">f4", ">f8"])
+def test_non_native_byte_order_input(dtype):
+    values = np.array([[1, 2, 1], [2, 3, 2], [1, 2, 1]], dtype=dtype)[:, ::-1]
+    actual = pr.moving_window(values, pr.Circle(1), "shdi")
+    expected = pr.moving_window(values.astype(np.float64), pr.Circle(1), "shdi")
+    np.testing.assert_allclose(actual, expected)
+
+
+def test_repeated_memory_raster_reads():
+    values = np.ones((3, 3), dtype=np.int64)
+    results = [pr.moving_window(values, pr.Circle(1), "shdi") for _ in range(100)]
+    for result in results:
+        np.testing.assert_array_equal(result, np.zeros_like(values))
+
+
+def test_zero_stride_broadcast_input_is_rejected():
+    values = np.broadcast_to(np.array([1, 2, 3]), (3, 3))
+    with pytest.raises(ValueError, match="zero strides"):
+        pr.moving_window(values, pr.Circle(1), "shdi")
 
 
 def test_patch_metrics_ignore_internal_nodata():
@@ -321,6 +404,183 @@ def test_xarray_binding_preserves_dims_and_names_metric():
     assert result.dims == ("y", "x")
     assert result.name == "local_shdi"
     assert result.coords["x"].values.tolist() == [0, 1, 2]
+
+
+def test_explicit_array_outputs_and_strided_input():
+    xr = pytest.importorskip("xarray")
+    values = (np.arange(64, dtype=np.int64).reshape(8, 8) % 3)[::-1, ::2]
+    expected = pr.moving_window(values.copy(), pr.Circle(1), "shdi")
+    actual = pr.moving_window(values, pr.Circle(1), "shdi", output="xarray")
+    assert isinstance(actual, xr.DataArray)
+    assert actual.dims == ("y", "x")
+    assert actual.name == "shdi"
+    np.testing.assert_allclose(actual.values, expected)
+
+    source = xr.DataArray(values, dims=("northing", "easting"),
+                          attrs={"nodata": -1, "_FillValue": -1})
+    result = pr.moving_window(source, pr.Circle(1), "shdi", output="numpy")
+    assert isinstance(result, np.ndarray)
+    np.testing.assert_allclose(result, expected)
+    result = pr.moving_window(source, pr.Circle(1), "shdi", output="xarray")
+    assert result.dims == source.dims
+    assert result.attrs["nodata"] == result.attrs["_FillValue"] == -9999
+
+
+@pytest.mark.parametrize("window", [pr.Square(3), pr.Circle(1)])
+@pytest.mark.parametrize("metric", ["shdi", "intersp", "area_mn", "area_am"])
+def test_streamed_geotiff_matches_array_and_uses_model(tmp_path, window, metric):
+    xr = pytest.importorskip("xarray")
+    values = np.array([
+        [1, 1, 2, 2, 3, 3],
+        [1, 1, 2, 3, 3, 3],
+        [3, 3, 3, 2, 2, 1],
+        [3, 3, 3, 1, 1, 1],
+        [1, 2, 3, 1, 2, 3],
+    ], dtype=np.int16)
+    transform = (500000, 30, 0, 200000, 0, -30)
+    reference = xr.DataArray(values, dims=("y", "x"),
+                             attrs={"geo_transform": transform, "crs": "EPSG:27700"})
+    model = tmp_path / "model.tif"
+    assert pr.moving_window(reference, pr.Square(1), "shdi",
+                            output="geotiff", out_path=model) == model
+    _replace_float64_tiff_values(model, values)
+
+    expected = pr.moving_window(values, window, metric, edge_mode="partial",
+                                source_bounds=(1, 1, 6, 5),
+                                target_bounds=(2, 1, 5, 4))
+    source_bounds = (500030, 199850, 500180, 199970)
+    target_bounds = (500060, 199880, 500150, 199970)
+    path = tmp_path / "result.tif"
+    result = pr.moving_window(values, window, metric, edge_mode="partial",
+                              source_bounds=source_bounds,
+                              target_bounds=target_bounds,
+                              output="geotiff", out_path=path, model=model)
+    assert result == path
+    np.testing.assert_allclose(_read_float64_tiff(path), expected)
+    rows, cols, geotransform, crs = pr._pronto_core._raster_metadata(str(path))
+    assert (rows, cols) == values.shape
+    assert tuple(geotransform) == transform
+    assert "27700" in crs
+    assert _read_tiff_tags(path)[1][42113][2].rstrip(b"\0") == b"-9999"
+    file_path = tmp_path / "file-result.tif"
+    pr.moving_window(model, window, metric, edge_mode="partial",
+                     source_bounds=source_bounds, target_bounds=target_bounds,
+                     output="geotiff", out_path=file_path)
+    np.testing.assert_allclose(_read_float64_tiff(file_path), expected)
+
+
+def test_file_outputs_keep_georeferencing_and_legacy_behavior(tmp_path):
+    source = tmp_path / "source.tif"
+    proj_database = Path(os.environ["PROJ_DATA"]) / "proj.db"
+    pr._pronto_core._verify_runtime(str(source), str(proj_database))
+    path = tmp_path / "output.tif"
+    assert pr.moving_window(source, pr.Square(1), "shdi",
+                            output="geotiff", out_path=path) == path
+    np.testing.assert_array_equal(_read_float64_tiff(path), [[0.0]])
+    assert pr._pronto_core._raster_metadata(str(path)) == pr._pronto_core._raster_metadata(str(source))
+    xarray_result = pr.moving_window(source, pr.Square(1), "shdi", output="xarray")
+    assert xarray_result.attrs["geo_transform"] == (500000, 30, 0, 200000, 0, -30)
+    assert "27700" in xarray_result.attrs["crs"]
+    np.testing.assert_array_equal(xarray_result.values, [[0.0]])
+
+    legacy = pr.moving_window(source, pr.Square(1), "shdi", out_path=path)
+    np.testing.assert_array_equal(legacy, [[0.0]])
+    np.testing.assert_array_equal(_read_float64_tiff(path), legacy)
+
+
+def test_geotiff_output_validation(tmp_path):
+    source = tmp_path / "model.tif"
+    proj_database = Path(os.environ["PROJ_DATA"]) / "proj.db"
+    pr._pronto_core._verify_runtime(str(source), str(proj_database))
+    values = np.ones((2, 2), dtype=np.int16)
+    path = tmp_path / "output.tif"
+    with pytest.raises(ValueError, match="requires out_path"):
+        pr.moving_window(values, pr.Square(1), "shdi", output="geotiff")
+    with pytest.raises(ValueError, match="georeferenced input or model"):
+        pr.moving_window(values, pr.Square(1), "shdi", output="geotiff", out_path=path)
+    with pytest.raises(ValueError, match="model dimensions"):
+        pr.moving_window(values, pr.Square(1), "shdi", output="geotiff",
+                         out_path=path, model=source)
+    with pytest.raises(ValueError, match="must differ"):
+        pr.moving_window(source, pr.Square(1), "shdi", output="geotiff", out_path=source)
+    with pytest.raises(ValueError, match="output must"):
+        pr.moving_window(values, pr.Square(1), "shdi", output="invalid")
+
+
+def test_asymmetric_valid_target_bounds():
+    values = np.ones((9, 9), dtype=np.int16)
+    result = pr.moving_window(values, pr.Square(3), "shdi",
+                              source_bounds=(1, 2, 5, 7), target_bounds="valid",
+                              edge_mode="strict")
+    expected = np.full(values.shape, -9999.0)
+    expected[3:6, 2:4] = 0.0
+    np.testing.assert_array_equal(result, expected)
+
+
+def test_file_valid_target_bounds_use_pixel_radius(tmp_path):
+    xr = pytest.importorskip("xarray")
+    values = np.ones((9, 9), dtype=np.int16)
+    source = xr.DataArray(values, dims=("y", "x"),
+                          attrs={"geo_transform": (100, 30, 0, 1000, 0, -20),
+                                 "crs": "EPSG:27700"})
+    path = tmp_path / "source.tif"
+    pr.moving_window(source, pr.Square(1), "shdi", output="geotiff", out_path=path)
+    _replace_float64_tiff_values(path, values)
+    result = pr.moving_window(path, pr.Square(3), "shdi",
+                              source_bounds=(130, 860, 250, 960),
+                              target_bounds="valid", edge_mode="strict")
+    expected = np.full(values.shape, -9999.0)
+    expected[3:6, 2:4] = 0.0
+    np.testing.assert_array_equal(result, expected)
+
+
+def test_unreferenced_file_uses_model_and_map_bounds(tmp_path):
+    xr = pytest.importorskip("xarray")
+    values = np.ones((5, 6), dtype=np.int16)
+    source = tmp_path / "source.tif"
+    _write_unreferenced_tiff(source, values)
+    model_data = xr.DataArray(values, dims=("y", "x"),
+                              attrs={"geo_transform": (100, 30, 0, 1000, 0, -20),
+                                     "crs": "EPSG:27700"})
+    model = tmp_path / "model.tif"
+    pr.moving_window(model_data, pr.Square(1), "shdi", output="geotiff", out_path=model)
+    path = tmp_path / "result.tif"
+    pr.moving_window(source, pr.Square(1), "shdi", output="geotiff", out_path=path,
+                     model=model, source_bounds=(130, 920, 250, 980))
+    expected = np.full(values.shape, -9999.0)
+    expected[1:4, 1:5] = 0.0
+    np.testing.assert_array_equal(_read_float64_tiff(path), expected)
+    assert pr._pronto_core._raster_metadata(str(path)) == pr._pronto_core._raster_metadata(str(model))
+    with pytest.raises(ValueError, match="model must"):
+        pr.moving_window(values, pr.Square(1), "shdi", output="geotiff",
+                         out_path=path, model=source)
+
+
+def test_unreferenced_array_uses_model_for_map_bounds(tmp_path):
+    xr = pytest.importorskip("xarray")
+    values = np.ones((5, 6), dtype=np.int16)
+    reference = xr.DataArray(
+        values, dims=("y", "x"),
+        attrs={"geo_transform": (100, 10, 0, 200, 0, -10), "crs": "EPSG:27700"},
+    )
+    model = tmp_path / "model.tif"
+    output = tmp_path / "output.tif"
+    pr.moving_window(reference, pr.Square(1), "shdi", output="geotiff", out_path=model)
+    bounds = (110, 160, 140, 190)
+    expected = pr.moving_window(reference, pr.Square(1), "shdi", source_bounds=bounds)
+    pr.moving_window(values, pr.Square(1), "shdi", source_bounds=bounds,
+                     output="geotiff", out_path=output, model=model)
+    np.testing.assert_array_equal(_read_float64_tiff(output), expected)
+
+
+def test_rotated_geotransform_is_rejected():
+    xr = pytest.importorskip("xarray")
+    values = xr.DataArray(np.ones((2, 2)), attrs={
+        "geo_transform": (100, 10, 1, 200, 0, -10),
+        "crs": "EPSG:27700",
+    })
+    with pytest.raises(ValueError, match="non-rotated"):
+        pr.moving_window(values, pr.Square(1), "shdi")
 
 
 def test_contagion_is_not_silently_dispatched_as_interspersion():

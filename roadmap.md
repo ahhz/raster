@@ -1,7 +1,7 @@
 # Pronto Raster — Development Roadmap
 
 ## Vision
-Bring Pronto Raster’s high-performance, out-of-core C++20 moving-window engine (`O(1)` 2D integral images + `O(W)` incremental boundary updates over GDAL streams) to the modern Python spatial ecosystem via zero-friction `pip install pronto-raster` wheels.
+Bring Pronto Raster's C++20 moving-window engine and existing incremental square and circular window views to the modern Python spatial ecosystem via `pip install pronto-raster` wheels, with out-of-core processing for large file-backed rasters.
 
 ---
 
@@ -12,7 +12,7 @@ Bring Pronto Raster’s high-performance, out-of-core C++20 moving-window engine
 
 ### 1. Build System & Packaging Infrastructure
 - [x] **Modernize CMake & `vcpkg` manifest (`vcpkg.json`)**
-  - Pin a lean `gdal` configuration (`"default-features": false`, enabling GeoTIFF/BigTIFF/COG essentials) for fast, reproducible builds.
+  - Pin a lean `gdal` configuration (`"default-features": false`) for reproducible builds; GeoTIFF I/O is exercised in the wheel smoke test.
   - Configure static triplets (`x64-windows-static-md`, `x64-linux`, `arm64-osx`).
 - [x] **Set up `scikit-build-core` & `nanobind` (`pyproject.toml`)**
   - Build a `STABLE_ABI` (`abi3`) C++20 extension module (`_pronto_core`).
@@ -22,6 +22,8 @@ Bring Pronto Raster’s high-performance, out-of-core C++20 moving-window engine
   - [x] Verify local editable installs (`pip install --no-build-isolation -ve .`) in VS Code.
   - [x] Run the wheel matrix in GitHub Actions and verify each platform wheel installs and imports.
   - [x] Verify the wheel matrix exercises compressed GeoTIFF I/O and the bundled PROJ database on all three platforms ([CI run](https://github.com/ahhz/raster/actions/runs/49397556148)).
+  - [x] Recheck the wheel matrix after the GCC/Clang portability fixes; all three wheels built, installed, and passed their configured tests on CPython 3.12 ([CI run](https://github.com/ahhz/raster/actions/runs/50396913413)).
+  - [ ] Test the same `cp312-abi3` wheels on newer supported CPython versions without rebuilding them.
 
 ### 2. Python API & Spatial Windowing Semantics
 - [x] **Define Window & Metric Configuration Objects**
@@ -30,15 +32,17 @@ Bring Pronto Raster’s high-performance, out-of-core C++20 moving-window engine
     - `ShannonDiversity(name="shdi")`
     - `Interspersion(name="intersp")`
     - `MeanPatchSize(weighted="patch"|"area", connectivity=4|8, unit="pixels", name=None)`.
-  - Support string shorthands (e.g., `"shdi"`, `"contag"`, `"area_mn"`, `"area_am"`) coerced to default objects.
+  - Support string shorthands `"shdi"`, `"intersp"`, `"area_mn"`, and `"area_am"`. `Contagion` / `"contag"` is recognized but raises `NotImplementedError`.
 - [x] **Implement `pr.moving_window()` Entry Point**
   - [x] Basic file-path and in-memory NumPy/xarray dispatch exists.
   - [x] Route file-backed inputs through GDAL raster views and NumPy/xarray inputs through a GDAL `MEM` raster, then dispatch to `moving_window_indicator`.
   - [x] Reject non-pixel window and metric units until Release 0.2.
-  - [x] Implement box handling consistently:
+  - [ ] Continue verifying box handling consistently:
     - `source_bounds`: Defines the valid input domain (cells outside are treated as off-map/NoData).
-    - `target_bounds`: Defines the output raster extent (plus convenience option `target_bounds="valid"` to auto-erode `source_bounds` by window radius).
-  - [ ] Complete and verify streamed multi-band GeoTIFF output; the current file-backed path writes one metric band and array `out_path` is not implemented.
+    - `target_bounds`: Selects output cells (plus convenience option `target_bounds="valid"` to auto-erode `source_bounds` by window radius). Currently the returned array and output GeoTIFF retain the full input dimensions, with cells outside the target masked.
+    - Asymmetric array bounds and file bounds with non-unit pixel sizes have regression tests.
+  - [x] Support explicit NumPy, xarray, and streamed single-band GeoTIFF outputs. GeoTIFF georeferencing comes from the input or a same-sized georeferenced model.
+  - Single-metric, single-band output is sufficient for v0.1; multiband output is not required.
 
 ### 3. C++20 Algorithmic Implementation & Optimization
 - [x] **Composition: `ShannonDiversity` via existing window views**
@@ -52,41 +56,53 @@ Bring Pronto Raster’s high-performance, out-of-core C++20 moving-window engine
   - Keep boundary-exact edge handling in the existing edge window implementations, including exclusion of transitions outside the active window boundary.
 - [x] **Patch Topology: `MeanPatchSize` (`AREA_MN` & `AREA_AM`) via existing patch/window views**
   - Continue using `patch_raster_transform` plus `patch_square` / `patch_circle`.
-  - Label patches once in the full input raster, then use `sub_raster()` to restrict window-local indicator work to the active window area.
+  - Label patches over the selected source domain rather than relabelling within each window; use the existing `sub_raster()` views where a restricted domain is needed.
   - Apply the existing patch indicator and 4-/8-connectivity settings to `AREA_MN` and `AREA_AM`.
 - [x] **Concurrency & GIL Management**
   - Release the Python GIL (`nb::gil_scoped_release`) during C++ execution.
   - [x] Bring the existing `square_window_view`, `circular_window_view`, edge window views, and patch window views together behind the Python binding without changing those view interfaces.
 
-**Current integration status:** `_moving_window_array()` copies array inputs to a GDAL `MEM` raster and `_moving_window_file()` creates a GDAL raster view over the source band. Both dispatch through `moving_window_indicator()` and the existing square, circular, edge, or patch views. Release 0.1 supports pixel units only. Remaining gaps are array-backed `out_path` and multi-metric/multiband output.
+**Current integration status:** `_moving_window_array()` wraps strided array inputs in a GDAL `MEM` raster and `_moving_window_file()` creates a GDAL raster view over the source band. Both dispatch through `moving_window_indicator()` and the existing square, circular, edge, or patch views. Explicit GeoTIFF output writes rows without a full-extent output buffer; NumPy and xarray outputs materialize the result. Array conversion may materialize Dask-backed inputs, broadcast dimensions with zero strides are rejected, and patch metrics retain whole-source patch labeling. Release 0.1 supports pixel units only.
+
+- [ ] Continue verifying memory use and correctness on large rasters while retaining the existing window views. A 3072 × 3072 Shannon GeoTIFF test with a 16 MiB GDAL cache peaked 18,345,984 bytes above the starting working set, versus 75,497,472 bytes for a full Float64 result.
 
 ### 4. Validation, Testing & Launch
 - [x] **Python Binding Integration Tests (`pytest`)**
   - Combine pixel windows, metric objects/shorthands, source/target bounds, and strict/partial edge modes.
   - Cover NumPy and xarray inputs, NoData, patch connectivity, supported input integer types, result names/dimensions, and Contagion's explicit unsupported error.
+  - The wheel CI currently runs 21 passing tests and skips two file-backed circular metric cases because `rasterio` is not installed.
+- [ ] **Expand wheel and bounds coverage**
+  - Run the two file-backed cases in wheel CI using `rasterio` as a test-only dependency, or replace their fixture with an equivalent dependency-free GeoTIFF fixture.
+  - Extend asymmetric source/target bounds and `target_bounds="valid"` coverage beyond the existing array and georeferenced GeoTIFF cases.
+  - Test each built wheel on supported newer CPython versions and check streamed file-backed memory use.
 - [x] **GeoTIFF Output Verification (single metric)**
   - Test file-backed GeoTIFF input/output, dimensions, geotransform/projection preservation, band description, and NoData metadata/round-tripping.
-  - Multi-metric/multiband output is not currently supported; see the API output gap above.
+  - Multi-metric/multiband output is not required for v0.1.
 - [x] **Numerical Verification Suite (`pytest`)**
   - Check Shannon diversity, interspersion, AREA_MN, and AREA_AM against exact synthetic-grid calculations.
   - Cover NoData holes, source/target clipping, and Int8/UInt16/Int32 inputs.
 - [x] **Benchmark & Documentation**
   - [x] Add a reproducible benchmark of NumPy-backed and GeoTIFF-backed Pronto Raster against a NumPy reference using a crop from the public [ESA WorldCover 2021 v200](https://esa-worldcover.org/en/data-access) map.
   - [x] Generate a timing CSV and plot for a 1024 × 1024 ESA WorldCover crop with 3-, 51-, and 101-pixel square windows; verify both Pronto paths against the NumPy reference before timing. See [benchmark script](./benchmarks/benchmark_moving_window.py), [CSV results](./benchmarks/results/esa_worldcover_shannon_benchmark.csv), and [plot](./benchmarks/results/esa_worldcover_shannon_benchmark.png).
-- [ ] **Cross-tool Benchmark & Publication**
+  - [x] Add a [Jupyter/Colab demonstration notebook](./examples/moving_window_demo.ipynb) with the input map, bounds and window footprints, three metrics across sizes and shapes, and recorded or optional live mean-patch benchmarks. Local execution was checked; Colab execution remains unverified.
+- [x] **Cross-tool Benchmarks**
   - [x] Compare landscape-level Shannon diversity with `landscapemetrics::window_lsm()` on a 128 × 128 WorldCover crop; outputs agree within 6e-8 on complete strict-valid windows. See [comparison script](./benchmarks/compare_landscapemetrics.py), [CSV results](./benchmarks/results/landscapemetrics_shannon_comparison.csv), and [plot](./benchmarks/results/landscapemetrics_shannon_comparison.png).
   - [x] Compare circular Shannon windows and square interspersion against `landscapemetrics`; see [circular Shannon results](./benchmarks/results/landscapemetrics_shannon_comparison_circle.csv) and [metric results](./benchmarks/results/landscapemetrics_metrics_comparison.csv).
   - [x] Benchmark square mean patch size, documenting that Pronto uses whole-source patches while `landscapemetrics` relabels patches per window, so the results and timings are not equivalent.
   - [x] Fix padded-iterator crashes in circular interspersion and circular mean patch size; add native and Python regression tests.
   - [x] Benchmark circular interspersion and mean patch size against `landscapemetrics`, accounting for their metric semantics. See [CSV results](./benchmarks/results/landscapemetrics_metrics_comparison_circle.csv) and [plot](./benchmarks/results/landscapemetrics_metrics_comparison_circle.png).
-  - Publish v0.1.0 to PyPI with README examples and benchmark plots.
+- [ ] **Release**
+  - Publish v0.1.0 to PyPI only when release readiness and publication timing are agreed; benchmark publication is not a prerequisite at this stage.
 
 ### Immediate Next Steps
-1. **Complete external comparisons and release**
-   - Consider further cross-tool comparisons of equivalent metrics and edge semantics.
-   - Publish v0.1.0 to PyPI after release approval and credentials are available.
-2. **Decide on array and multiband file output**
-   - Add array-backed `out_path` and multi-metric/multiband output if required for v0.1.
+1. **Extend bounds and output validation**
+   - Expand source/target bounds coverage and test georeferencing and output selection in built wheels.
+2. **Validate out-of-core file output**
+   - Check memory use on representative large rasters and patch metrics.
+3. **Strengthen wheel validation**
+   - Run the skipped file-backed tests and test existing wheels on newer supported CPython versions.
+4. **Prepare the release**
+   - Defer publication until release readiness and timing are agreed.
 
 ---
 
@@ -102,7 +118,7 @@ Bring Pronto Raster’s high-performance, out-of-core C++20 moving-window engine
    - Use multi-scale ring/disk decompositions to efficiently approximate distance-weighted kernels (`ExponentialDecay`, `Gaussian`) for composition and adjacency metrics.
 3. **Additional Incremental Metrics**
    - **Composition:** `ClassProportion` (`PLAND`), `SimpsonDiversity` (`SIDI`), `PatchRichness` (`PR`), `ShannonEvenness` (`SHEI`).
-   - **Edge & Texture:** `EdgeDensity` (`ED`), `TotalEdge` (`TE`), `AggregationIndex` (`AI`), `InterspersionJuxtaposition` (`IJI`), `LandscapeShapeIndex` (`LSI`), and Rao's Q / GLCM texture indicators.
+   - **Edge & Texture:** `EdgeDensity` (`ED`), `TotalEdge` (`TE`), `AggregationIndex` (`AI`), `LandscapeShapeIndex` (`LSI`), and Rao's Q / GLCM texture indicators. The existing `Interspersion` indicator provides an IJI-style metric in v0.1.
 4. **Class-Level & Parameterized Focal Metrics**
    - Support class-specific metrics (e.g., `ClassProportion(target_class=3)`, `ClassEdgeDensity(target_class=3)`), custom class-pair edge weights (contrast/similarity matrices), and custom 2D weight kernels (`CustomKernel`).
 5. **Cloud-Native & Chunked Ecosystem Polish**

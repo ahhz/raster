@@ -14,8 +14,10 @@
 #include <proj.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -33,6 +35,174 @@ struct pixel_bounds {
     int col_min = 0;
     int row_max = 0;
     int col_max = 0;
+};
+
+using dataset_ptr = std::unique_ptr<GDALDataset, decltype(&GDALClose)>;
+
+class python_raster_buffer {
+public:
+    explicit python_raster_buffer(PyObject* object) {
+        if (PyObject_GetBuffer(object, &m_view, PyBUF_FULL_RO) != 0)
+            throw nb::python_error();
+    }
+    ~python_raster_buffer() { PyBuffer_Release(&m_view); }
+    python_raster_buffer(const python_raster_buffer&) = delete;
+    python_raster_buffer& operator=(const python_raster_buffer&) = delete;
+    const Py_buffer& view() const { return m_view; }
+private:
+    Py_buffer m_view{};
+};
+
+enum class buffer_kind { unsigned_integer, signed_integer, floating };
+
+struct buffer_format {
+    GDALDataType storage_type;
+    buffer_kind kind;
+    int bytes;
+    bool swap;
+};
+
+buffer_format describe_buffer(const Py_buffer& view) {
+    std::string format = view.format ? view.format : "";
+    bool swap = false;
+    if (!format.empty() && (format[0] == '@' || format[0] == '=' ||
+                            format[0] == '<' || format[0] == '>' || format[0] == '!')) {
+        swap = ((format[0] == '>' || format[0] == '!') && std::endian::native == std::endian::little) ||
+               (format[0] == '<' && std::endian::native == std::endian::big);
+        format.erase(0, 1);
+    }
+    buffer_kind kind;
+    if (format == "?" || format == "B" || format == "H" || format == "I" || format == "L" || format == "Q")
+        kind = buffer_kind::unsigned_integer;
+    else if (format == "b" || format == "h" || format == "i" || format == "l" || format == "q")
+        kind = buffer_kind::signed_integer;
+    else if (format == "e" || format == "f" || format == "d")
+        kind = buffer_kind::floating;
+    else throw std::invalid_argument("input raster dtype must be a real numeric type");
+    const int bytes = static_cast<int>(view.itemsize);
+    if (kind == buffer_kind::floating &&
+        !((format == "e" && bytes == 2) || (format == "f" && bytes == 4) ||
+          (format == "d" && bytes == 8))) {
+        throw std::invalid_argument("unsupported floating-point raster dtype");
+    }
+    switch (bytes) {
+        case 1: return {GDT_Byte, kind, bytes, false};
+        case 2: return {GDT_UInt16, kind, bytes, swap};
+        case 4: return {GDT_UInt32, kind, bytes, swap};
+        case 8: return {GDT_UInt64, kind, bytes, swap};
+        default: throw std::invalid_argument("unsupported numeric raster dtype");
+    }
+}
+
+struct class_value {
+    bool has_nodata = false;
+    double nodata = 0;
+
+    int operator()(double value) const {
+        constexpr int missing = std::numeric_limits<int>::min();
+        if (std::isnan(value) || (has_nodata && value == nodata)) return missing;
+        if (!std::isfinite(value) || std::trunc(value) != value ||
+            value < missing + 1.0 || value > std::numeric_limits<int>::max()) {
+            throw std::invalid_argument("landscape metric inputs must contain Int32 class values");
+        }
+        return static_cast<int>(value);
+    }
+};
+
+struct buffer_class_value {
+    buffer_format format;
+    class_value convert;
+
+    int operator()(uint64_t raw) const {
+        if (format.swap) {
+            uint64_t reversed = 0;
+            for (int i = 0; i < format.bytes; ++i) {
+                reversed = (reversed << 8) | (raw & 0xff);
+                raw >>= 8;
+            }
+            raw = reversed;
+        }
+        double value;
+        if (format.kind == buffer_kind::floating) {
+            if (format.bytes == 2)
+                value = std::bit_cast<float>(CPLHalfToFloat(static_cast<uint16_t>(raw)));
+            else if (format.bytes == 4)
+                value = std::bit_cast<float>(static_cast<uint32_t>(raw));
+            else
+                value = std::bit_cast<double>(raw);
+        } else if (format.kind == buffer_kind::signed_integer) {
+            if (format.bytes == 1) value = std::bit_cast<int8_t>(static_cast<uint8_t>(raw));
+            else if (format.bytes == 2) value = std::bit_cast<int16_t>(static_cast<uint16_t>(raw));
+            else if (format.bytes == 4) value = std::bit_cast<int32_t>(static_cast<uint32_t>(raw));
+            else value = static_cast<double>(std::bit_cast<int64_t>(raw));
+        } else {
+            value = static_cast<double>(raw);
+        }
+        return convert(value);
+    }
+};
+
+dataset_ptr create_output_dataset(const std::string& path, int rows, int cols,
+                                  const std::vector<double>& transform,
+                                  const std::string& projection,
+                                  const std::string& metric) {
+    GDALDriver* driver = GetGDALDriverManager()->GetDriverByName("GTiff");
+    if (!driver) throw std::runtime_error("GDAL GeoTIFF driver is unavailable");
+    dataset_ptr dataset(driver->Create(path.c_str(), cols, rows, 1, GDT_Float64, nullptr),
+                        &GDALClose);
+    if (!dataset) throw std::runtime_error("Could not create output GeoTIFF");
+    if (!transform.empty()) {
+        if (transform.size() != 6) throw std::invalid_argument("geotransform must contain six values");
+        double values[6];
+        std::copy(transform.begin(), transform.end(), values);
+        if (dataset->SetGeoTransform(values) != CE_None)
+            throw std::runtime_error("Could not set output geotransform");
+    }
+    if (!projection.empty()) {
+        OGRSpatialReference crs;
+        if (crs.SetFromUserInput(projection.c_str()) != OGRERR_NONE ||
+            dataset->SetSpatialRef(&crs) != CE_None)
+            throw std::runtime_error("Could not set output projection");
+    }
+    GDALRasterBand* band = dataset->GetRasterBand(1);
+    if (!band || band->SetNoDataValue(-9999.0) != CE_None || band->Fill(-9999.0) != CE_None)
+        throw std::runtime_error("Could not initialize output GeoTIFF");
+    band->SetDescription(metric.c_str());
+    return dataset;
+}
+
+class output_writer {
+public:
+    output_writer(int cols, pixel_bounds domain, pixel_bounds target,
+                  std::vector<double>* values, GDALRasterBand* band)
+        : m_cols(cols), m_domain(domain), m_target(target), m_values(values),
+          m_band(band), m_row(band ? domain.col_max - domain.col_min : 0, -9999.0) {}
+
+    void operator()(int row, int col, double value) {
+        const int output_row = m_domain.row_min + row;
+        const int output_col = m_domain.col_min + col;
+        if (output_row < m_target.row_min || output_row >= m_target.row_max ||
+            output_col < m_target.col_min || output_col >= m_target.col_max) {
+            value = -9999.0;
+        }
+        if (m_values) (*m_values)[static_cast<size_t>(output_row) * m_cols + output_col] = value;
+        if (m_band) {
+            m_row[col] = value;
+            if (col + 1 == static_cast<int>(m_row.size()) &&
+                m_band->RasterIO(GF_Write, m_domain.col_min, output_row,
+                                 static_cast<int>(m_row.size()), 1, m_row.data(),
+                                 static_cast<int>(m_row.size()), 1, GDT_Float64, 0, 0) != CE_None) {
+                throw std::runtime_error("Could not write output GeoTIFF");
+            }
+        }
+    }
+private:
+    int m_cols;
+    pixel_bounds m_domain;
+    pixel_bounds m_target;
+    std::vector<double>* m_values;
+    GDALRasterBand* m_band;
+    std::vector<double> m_row;
 };
 
 native_metric parse_metric(const std::string& metric) {
@@ -55,8 +225,10 @@ int window_cell_count(bool circular, double radius) {
     return count;
 }
 
+using result_sink = std::function<void(int, int, double)>;
+
 template<class MetricView, class CountView>
-std::vector<double> collect_window_values(
+void collect_window_values(
     const MetricView& metric_view,
     const CountView& count_view,
     int rows,
@@ -64,31 +236,33 @@ std::vector<double> collect_window_values(
     int required_count,
     const std::string& edge_mode,
     native_metric metric,
-    double area_scale) {
-    std::vector<double> values(static_cast<size_t>(rows) * cols, -9999.0);
+    double area_scale,
+    const result_sink& sink) {
     auto metric_iter = metric_view.begin();
     auto count_iter = count_view.begin();
     for (int row = 0; row < rows; ++row) {
         for (int col = 0; col < cols; ++col, ++metric_iter, ++count_iter) {
             const auto valid_count = *count_iter;
-            if (valid_count == 0 ||
-                (edge_mode == "strict" && valid_count < required_count)) continue;
-            const auto& cell = *metric_iter;
-            if (!pronto::raster::recursive_is_initialized(cell)) continue;
-            double value = static_cast<double>(
-                pronto::raster::recursive_get_value(cell));
-            if (metric == native_metric::area_mn ||
-                metric == native_metric::area_am) {
-                value *= area_scale;
+            double value = -9999.0;
+            if (valid_count != 0 &&
+                (edge_mode != "strict" || valid_count >= required_count)) {
+                const auto& cell = *metric_iter;
+                if (pronto::raster::recursive_is_initialized(cell)) {
+                    value = static_cast<double>(
+                        pronto::raster::recursive_get_value(cell));
+                    if (metric == native_metric::area_mn ||
+                        metric == native_metric::area_am) {
+                        value *= area_scale;
+                    }
+                }
             }
-            values[row * cols + col] = value;
+            sink(row, col, value);
         }
     }
-    return values;
 }
 
 template<class Raster, class RawRaster>
-std::vector<double> evaluate_indicator_view(
+void evaluate_indicator_view(
     const Raster& valid_raster,
     const RawRaster& raw_raster,
     bool circular,
@@ -98,7 +272,8 @@ std::vector<double> evaluate_indicator_view(
     int nodata,
     const std::string& edge_mode,
     native_metric metric,
-    double area_scale) {
+    double area_scale,
+    const result_sink& sink) {
     namespace pr = pronto::raster;
     const int rows = valid_raster.rows();
     const int cols = valid_raster.cols();
@@ -112,7 +287,7 @@ std::vector<double> evaluate_indicator_view(
                 valid_raster, pr::circle(window_radius),
                 pr::count_generator<int, int>{});
             return collect_window_values(metric_view, count_view, rows, cols,
-                required_count, edge_mode, metric, area_scale);
+                required_count, edge_mode, metric, area_scale, sink);
         }
         auto metric_view = pr::moving_window_indicator(
             valid_raster, pr::square(static_cast<int>(window_radius)),
@@ -121,7 +296,7 @@ std::vector<double> evaluate_indicator_view(
             valid_raster, pr::square(static_cast<int>(window_radius)),
             pr::count_generator<int, int>{});
         return collect_window_values(metric_view, count_view, rows, cols,
-            required_count, edge_mode, metric, area_scale);
+            required_count, edge_mode, metric, area_scale, sink);
     }
     if (metric == native_metric::interspersion) {
         if (circular) {
@@ -133,7 +308,7 @@ std::vector<double> evaluate_indicator_view(
                 valid_raster, pr::circle(window_radius),
                 pr::count_generator<int, int>{});
             return collect_window_values(metric_view, count_view, rows, cols,
-                required_count, edge_mode, metric, area_scale);
+                required_count, edge_mode, metric, area_scale, sink);
         }
         auto metric_view = pr::moving_window_indicator(
             raw_raster, pr::edge_square(static_cast<int>(window_radius)),
@@ -143,7 +318,7 @@ std::vector<double> evaluate_indicator_view(
             valid_raster, pr::square(static_cast<int>(window_radius)),
             pr::count_generator<int, int>{});
         return collect_window_values(metric_view, count_view, rows, cols,
-            required_count, edge_mode, metric, area_scale);
+            required_count, edge_mode, metric, area_scale, sink);
     }
     if (metric == native_metric::area_am) {
         if (circular) {
@@ -155,7 +330,7 @@ std::vector<double> evaluate_indicator_view(
                     valid_raster, pr::circle(window_radius),
                     pr::count_generator<int, int>{});
                 return collect_window_values(metric_view, count_view, rows, cols,
-                    required_count, edge_mode, metric, area_scale);
+                    required_count, edge_mode, metric, area_scale, sink);
             }
             auto metric_view = pr::moving_window_indicator(
                 valid_raster, pr::patch_circle(window_radius),
@@ -164,7 +339,7 @@ std::vector<double> evaluate_indicator_view(
                 valid_raster, pr::circle(window_radius),
                 pr::count_generator<int, int>{});
             return collect_window_values(metric_view, count_view, rows, cols,
-                required_count, edge_mode, metric, area_scale);
+                required_count, edge_mode, metric, area_scale, sink);
         }
         if (connectivity == 8) {
             auto metric_view = pr::moving_window_indicator(
@@ -174,7 +349,7 @@ std::vector<double> evaluate_indicator_view(
                 valid_raster, pr::square(static_cast<int>(window_radius)),
                 pr::count_generator<int, int>{});
             return collect_window_values(metric_view, count_view, rows, cols,
-                required_count, edge_mode, metric, area_scale);
+                required_count, edge_mode, metric, area_scale, sink);
         }
         auto metric_view = pr::moving_window_indicator(
             valid_raster, pr::patch_square(static_cast<int>(window_radius)),
@@ -183,7 +358,7 @@ std::vector<double> evaluate_indicator_view(
             valid_raster, pr::square(static_cast<int>(window_radius)),
             pr::count_generator<int, int>{});
         return collect_window_values(metric_view, count_view, rows, cols,
-            required_count, edge_mode, metric, area_scale);
+            required_count, edge_mode, metric, area_scale, sink);
     }
     if (circular) {
         if (connectivity == 8) {
@@ -194,7 +369,7 @@ std::vector<double> evaluate_indicator_view(
                 valid_raster, pr::circle(window_radius),
                 pr::count_generator<int, int>{});
             return collect_window_values(metric_view, count_view, rows, cols,
-                required_count, edge_mode, metric, area_scale);
+                required_count, edge_mode, metric, area_scale, sink);
         }
         auto metric_view = pr::moving_window_indicator(
             valid_raster, pr::patch_circle(window_radius),
@@ -203,7 +378,7 @@ std::vector<double> evaluate_indicator_view(
             valid_raster, pr::circle(window_radius),
             pr::count_generator<int, int>{});
         return collect_window_values(metric_view, count_view, rows, cols,
-            required_count, edge_mode, metric, area_scale);
+            required_count, edge_mode, metric, area_scale, sink);
     }
     if (connectivity == 8) {
         auto metric_view = pr::moving_window_indicator(
@@ -213,7 +388,7 @@ std::vector<double> evaluate_indicator_view(
             valid_raster, pr::square(static_cast<int>(window_radius)),
             pr::count_generator<int, int>{});
         return collect_window_values(metric_view, count_view, rows, cols,
-            required_count, edge_mode, metric, area_scale);
+            required_count, edge_mode, metric, area_scale, sink);
     }
     auto metric_view = pr::moving_window_indicator(
         valid_raster, pr::patch_square(static_cast<int>(window_radius)),
@@ -222,11 +397,11 @@ std::vector<double> evaluate_indicator_view(
         valid_raster, pr::square(static_cast<int>(window_radius)),
         pr::count_generator<int, int>{});
     return collect_window_values(metric_view, count_view, rows, cols,
-        required_count, edge_mode, metric, area_scale);
+        required_count, edge_mode, metric, area_scale, sink);
 }
 
 template<class Raster>
-std::vector<double> evaluate_raster(
+void evaluate_raster(
     const Raster& raster,
     bool has_nodata,
     int nodata,
@@ -235,16 +410,17 @@ std::vector<double> evaluate_raster(
     int connectivity,
     const std::string& edge_mode,
     native_metric metric,
-    double area_scale) {
+    double area_scale,
+    const result_sink& sink) {
     namespace pr = pronto::raster;
     if (has_nodata) {
         auto valid_raster = pr::nodata_to_optional(raster, nodata);
         return evaluate_indicator_view(valid_raster, raster, circular, window_radius,
-            connectivity, true, nodata, edge_mode, metric, area_scale);
+            connectivity, true, nodata, edge_mode, metric, area_scale, sink);
     }
     auto valid_raster = pr::optionalize(raster);
     return evaluate_indicator_view(valid_raster, raster, circular, window_radius,
-        connectivity, false, nodata, edge_mode, metric, area_scale);
+        connectivity, false, nodata, edge_mode, metric, area_scale, sink);
 }
 
 std::vector<double> read_buffer_values(PyObject* values_array,
@@ -306,6 +482,25 @@ std::optional<pixel_bounds> parse_pixel_bounds(const std::vector<double>& bounds
 NB_MODULE(_pronto_core, module)
 {
     module.doc() = "Native core for pronto-raster";
+    module.def("_raster_metadata", [](const std::string& path) {
+        int rows, cols;
+        std::vector<double> transform;
+        std::string projection;
+        {
+            nb::gil_scoped_release release;
+            GDALAllRegister();
+            dataset_ptr dataset(static_cast<GDALDataset*>(GDALOpen(path.c_str(), GA_ReadOnly)),
+                                &GDALClose);
+            if (!dataset) throw std::runtime_error("Could not open raster for spatial metadata");
+            rows = dataset->GetRasterYSize();
+            cols = dataset->GetRasterXSize();
+            double values[6];
+            if (dataset->GetGeoTransform(values) == CE_None)
+                transform.assign(values, values + 6);
+            projection = dataset->GetProjectionRef();
+        }
+        return nb::make_tuple(rows, cols, transform, projection);
+    });
     module.def("_configure_proj_data", [](const std::vector<std::string>& paths) {
         std::vector<const char*> search_paths;
         search_paths.reserve(paths.size() + 1);
@@ -328,7 +523,11 @@ NB_MODULE(_pronto_core, module)
         const std::vector<double>& source_bounds,
         const std::vector<double>& target_bounds,
         std::optional<double> nodata_override_object,
-        double area_scale) {
+        double area_scale,
+        bool return_array,
+        const std::vector<double>& output_transform,
+        const std::string& output_projection,
+        bool target_valid) -> nb::object {
         namespace pr = pronto::raster;
         if (edge_mode != "strict" && edge_mode != "partial") {
             throw std::invalid_argument("edge_mode must be 'strict' or 'partial'");
@@ -371,7 +570,9 @@ NB_MODULE(_pronto_core, module)
             const int nodata = static_cast<int>(nodata_value);
 
             double geotransform[6];
-            if (source->GetGeoTransform(geotransform) != CE_None) {
+            if (output_transform.size() == 6) {
+                std::copy(output_transform.begin(), output_transform.end(), geotransform);
+            } else if (source->GetGeoTransform(geotransform) != CE_None) {
                 geotransform[0] = 0.0;
                 geotransform[1] = 1.0;
                 geotransform[2] = 0.0;
@@ -379,10 +580,12 @@ NB_MODULE(_pronto_core, module)
                 geotransform[4] = 0.0;
                 geotransform[5] = -1.0;
             }
-            if (geotransform[2] != 0.0 || geotransform[4] != 0.0 ||
-                geotransform[1] == 0.0 || geotransform[5] == 0.0) {
+            if (!std::all_of(std::begin(geotransform), std::end(geotransform),
+                             [](double value) { return std::isfinite(value); }) ||
+                geotransform[2] != 0.0 || geotransform[4] != 0.0 ||
+                geotransform[1] <= 0.0 || geotransform[5] >= 0.0) {
                 throw std::invalid_argument(
-                    "Rotated or degenerate raster geotransforms are not supported");
+                    "Only north-up, non-rotated raster geotransforms are supported");
             }
             pixel_bounds source_pixels{0, 0, rows, cols};
             if (source_bounds.size() == 4) {
@@ -414,6 +617,12 @@ NB_MODULE(_pronto_core, module)
                     static_cast<int>(std::ceil((target_bounds[2] - geotransform[0]) /
                                                geotransform[1])), 0, cols);
             }
+            if (target_valid) {
+                const int radius = static_cast<int>(std::floor(window_size));
+                target_pixels = pixel_bounds{
+                    source_pixels.row_min + radius, source_pixels.col_min + radius,
+                    source_pixels.row_max - radius, source_pixels.col_max - radius};
+            }
 
             auto raw_raster = pr::make_gdalrasterdata_view<
                 int, pr::iteration_type::multi_pass, pr::access::read_only>(band);
@@ -421,58 +630,37 @@ NB_MODULE(_pronto_core, module)
                 source_pixels.row_min, source_pixels.col_min,
                 source_pixels.row_max - source_pixels.row_min,
                 source_pixels.col_max - source_pixels.col_min);
-            output.assign(static_cast<size_t>(rows) * cols, -9999.0);
-            auto computed = evaluate_raster(
-                domain_raster, has_nodata, nodata, shape_name == "circle",
-                window_size, connectivity, edge_mode, metric, area_scale);
-            const int domain_rows = source_pixels.row_max - source_pixels.row_min;
-            const int domain_cols = source_pixels.col_max - source_pixels.col_min;
-            for (int row = 0; row < domain_rows; ++row) {
-                for (int col = 0; col < domain_cols; ++col) {
-                    const int output_row = source_pixels.row_min + row;
-                    const int output_col = source_pixels.col_min + col;
-                    if (output_row < target_pixels.row_min ||
-                        output_row >= target_pixels.row_max ||
-                        output_col < target_pixels.col_min ||
-                        output_col >= target_pixels.col_max) continue;
-                    output[static_cast<size_t>(output_row) * cols + output_col] =
-                        computed[static_cast<size_t>(row) * domain_cols + col];
-                }
-            }
-
+            if (return_array) output.assign(static_cast<size_t>(rows) * cols, -9999.0);
+            dataset_ptr result(nullptr, &GDALClose);
             if (!out_path.empty()) {
-                GDALDriver* driver = GetGDALDriverManager()->GetDriverByName("GTiff");
-                if (!driver) throw std::runtime_error("GDAL GeoTIFF driver is unavailable");
-                GDALDataset* result = driver->Create(
-                    out_path.c_str(), cols, rows, 1, GDT_Float64, nullptr);
-                if (!result) throw std::runtime_error("Could not create output GeoTIFF");
-                std::unique_ptr<GDALDataset, decltype(&GDALClose)> result_owner(result, &GDALClose);
-                result->SetGeoTransform(geotransform);
-                result->SetProjection(source->GetProjectionRef());
-                GDALRasterBand* output_band = result->GetRasterBand(1);
-                output_band->SetNoDataValue(-9999.0);
-                output_band->SetDescription(metric_name.c_str());
-                const CPLErr write_status = output_band->RasterIO(
-                    GF_Write, 0, 0, cols, rows, output.data(),
-                    cols, rows, GDT_Float64, 0, 0);
-                if (write_status != CE_None) {
-                    throw std::runtime_error("Could not write output GeoTIFF");
-                }
+                const std::vector<double> transform = output_transform.empty()
+                    ? std::vector<double>(geotransform, geotransform + 6) : output_transform;
+                const std::string projection = output_projection.empty()
+                    ? source->GetProjectionRef() : output_projection;
+                result = create_output_dataset(out_path, rows, cols, transform, projection, metric_name);
+            }
+            if (source_pixels.row_min < source_pixels.row_max &&
+                source_pixels.col_min < source_pixels.col_max) {
+                output_writer writer(cols, source_pixels, target_pixels,
+                                     return_array ? &output : nullptr,
+                                     result ? result->GetRasterBand(1) : nullptr);
+                evaluate_raster(domain_raster, has_nodata, nodata, shape_name == "circle",
+                                window_size, connectivity, edge_mode, metric, area_scale,
+                                std::ref(writer));
             }
         }
 
+        if (!return_array) return nb::none();
         double* output_data = new double[output.size()];
         std::copy(output.begin(), output.end(), output_data);
         size_t shape[] = {static_cast<size_t>(rows), static_cast<size_t>(cols)};
         nb::capsule owner(output_data, [](void* ptr) noexcept {
             delete[] static_cast<double*>(ptr);
         });
-        return nb::ndarray<nb::numpy, double>(
-            output_data, 2, shape, owner);
+        return nb::cast(nb::ndarray<nb::numpy, double>(output_data, 2, shape, owner));
     });
     module.def("_moving_window_array", [](
-        nb::ndarray<nb::numpy, nb::ro, nb::c_contig, double,
-                    nb::shape<-1, -1>> values_array,
+        nb::object values_array,
         const std::string& metric_name,
         const std::string& shape_name,
         double window_size,
@@ -481,13 +669,30 @@ NB_MODULE(_pronto_core, module)
         nb::object source_bounds_object,
         nb::object target_bounds_object,
         std::optional<double> nodata_value,
-        double area_scale) {
+        double area_scale,
+        const std::string& out_path,
+        const std::vector<double>& output_transform,
+        const std::string& output_projection) -> nb::object {
         namespace pr = pronto::raster;
-        const size_t rows = values_array.shape(0);
-        const size_t cols = values_array.shape(1);
-        if (rows == 0 || cols == 0) {
+        python_raster_buffer buffer(values_array.ptr());
+        const Py_buffer& input = buffer.view();
+        if (input.ndim != 2 || !input.shape || !input.strides || input.suboffsets) {
+            throw std::invalid_argument("input raster must be a two-dimensional strided array");
+        }
+        if (input.shape[0] <= 0 || input.shape[1] <= 0) {
             throw std::invalid_argument("input raster must not be empty");
         }
+        if (input.shape[0] > std::numeric_limits<int>::max() ||
+            input.shape[1] > std::numeric_limits<int>::max()) {
+            throw std::invalid_argument("input raster dimensions exceed GDAL limits");
+        }
+        const size_t rows = static_cast<size_t>(input.shape[0]);
+        const size_t cols = static_cast<size_t>(input.shape[1]);
+        if ((rows > 1 && input.strides[0] == 0) ||
+            (cols > 1 && input.strides[1] == 0)) {
+            throw std::invalid_argument("broadcast raster dimensions with zero strides are not supported");
+        }
+        const buffer_format format = describe_buffer(input);
         if (edge_mode != "strict" && edge_mode != "partial") {
             throw std::invalid_argument("edge_mode must be 'strict' or 'partial'");
         }
@@ -513,80 +718,64 @@ NB_MODULE(_pronto_core, module)
         native_metric metric = parse_metric(metric_name);
         constexpr int int_nodata = std::numeric_limits<int>::min();
         const double source_nodata = has_nodata ? *nodata_value : 0.0;
-        std::vector<int> input_values(rows * cols, int_nodata);
-        const double* input = values_array.data();
-        for (size_t i = 0; i < rows * cols; ++i) {
-            const size_t row = i / cols;
-            const size_t col = i % cols;
-            if (source && (static_cast<int>(row) < source->row_min ||
-                           static_cast<int>(row) >= source->row_max ||
-                           static_cast<int>(col) < source->col_min ||
-                           static_cast<int>(col) >= source->col_max)) continue;
-            const double value = input[i];
-            if (std::isnan(value) || (has_nodata && value == source_nodata)) continue;
-            if (!std::isfinite(value) || std::trunc(value) != value ||
-                value < std::numeric_limits<int>::min() + 1.0 ||
-                value > std::numeric_limits<int>::max()) {
-                throw std::invalid_argument(
-                    "landscape metric inputs must contain Int32 class values");
-            }
-            input_values[i] = static_cast<int>(value);
-        }
-
-        std::vector<double> output(rows * cols, -9999.0);
+        const bool return_array = out_path.empty();
+        std::vector<double> output;
+        if (return_array) output.assign(rows * cols, -9999.0);
         {
             nb::gil_scoped_release release;
             GDALAllRegister();
             GDALDriver* mem_driver = GetGDALDriverManager()->GetDriverByName("MEM");
             if (!mem_driver) throw std::runtime_error("GDAL MEM driver is unavailable");
             GDALDataset* dataset = mem_driver->Create(
-                "", static_cast<int>(cols), static_cast<int>(rows), 1, GDT_Int32, nullptr);
+                "", static_cast<int>(cols), static_cast<int>(rows), 0, GDT_Unknown, nullptr);
             if (!dataset) throw std::runtime_error("Could not create in-memory raster");
             std::unique_ptr<GDALDataset, decltype(&GDALClose)> dataset_owner(dataset, &GDALClose);
-            GDALRasterBand* band = dataset->GetRasterBand(1);
-            if (band->SetNoDataValue(int_nodata) != CE_None ||
-                band->RasterIO(GF_Write, 0, 0, static_cast<int>(cols),
-                               static_cast<int>(rows), input_values.data(),
-                               static_cast<int>(cols), static_cast<int>(rows),
-                               GDT_Int32, 0, 0) != CE_None) {
-                throw std::runtime_error("Could not initialize in-memory raster");
-            }
-            auto raw_raster = pr::make_gdalrasterdata_view<
-                int, pr::iteration_type::multi_pass, pr::access::read_only>(band);
+            // CPLPrintPointer does not append a null terminator.
+            char pointer[64]{};
+            CPLPrintPointer(pointer, input.buf, sizeof(pointer));
+            char** options = nullptr;
+            options = CSLSetNameValue(options, "DATAPOINTER", pointer);
+            options = CSLSetNameValue(options, "PIXELOFFSET", std::to_string(input.strides[1]).c_str());
+            options = CSLSetNameValue(options, "LINEOFFSET", std::to_string(input.strides[0]).c_str());
+            const CPLErr add_status = dataset->AddBand(format.storage_type, options);
+            CSLDestroy(options);
+            if (add_status != CE_None) throw std::runtime_error("Could not wrap in-memory raster");
+            auto input_raster = pr::make_gdalrasterdata_view<
+                uint64_t, pr::iteration_type::multi_pass, pr::access::read_only>(
+                    dataset->GetRasterBand(1), GDT_UInt64);
+            auto raw_raster = pr::transform(
+                buffer_class_value{format, class_value{has_nodata, source_nodata}}, input_raster);
             const pixel_bounds domain = source.value_or(
                 pixel_bounds{0, 0, static_cast<int>(rows), static_cast<int>(cols)});
             auto domain_raster = raw_raster.sub_raster(
                 domain.row_min, domain.col_min,
                 domain.row_max - domain.row_min,
                 domain.col_max - domain.col_min);
-            auto computed = evaluate_raster(
-                domain_raster, true, int_nodata, shape_name == "circle",
-                window_size, connectivity, edge_mode, metric, area_scale);
-            const int domain_rows = domain.row_max - domain.row_min;
-            const int domain_cols = domain.col_max - domain.col_min;
-            for (int row = 0; row < domain_rows; ++row) {
-                for (int col = 0; col < domain_cols; ++col) {
-                    const int output_row = domain.row_min + row;
-                    const int output_col = domain.col_min + col;
-                    if (target &&
-                        (output_row < target->row_min || output_row >= target->row_max ||
-                         output_col < target->col_min || output_col >= target->col_max)) {
-                        continue;
-                    }
-                    output[static_cast<size_t>(output_row) * cols + output_col] =
-                        computed[static_cast<size_t>(row) * domain_cols + col];
-                }
+            dataset_ptr result(nullptr, &GDALClose);
+            if (!return_array) {
+                result = create_output_dataset(out_path, static_cast<int>(rows),
+                    static_cast<int>(cols), output_transform, output_projection, metric_name);
+            }
+            if (domain.row_min < domain.row_max && domain.col_min < domain.col_max) {
+                const pixel_bounds output_bounds = target.value_or(
+                    pixel_bounds{0, 0, static_cast<int>(rows), static_cast<int>(cols)});
+                output_writer writer(static_cast<int>(cols), domain, output_bounds,
+                                     return_array ? &output : nullptr,
+                                     result ? result->GetRasterBand(1) : nullptr);
+                evaluate_raster(domain_raster, true, int_nodata, shape_name == "circle",
+                                window_size, connectivity, edge_mode, metric, area_scale,
+                                std::ref(writer));
             }
         }
 
+        if (!return_array) return nb::none();
         double* output_data = new double[output.size()];
         std::copy(output.begin(), output.end(), output_data);
         size_t shape[] = {rows, cols};
         nb::capsule owner(output_data, [](void* ptr) noexcept {
             delete[] static_cast<double*>(ptr);
         });
-        return nb::ndarray<nb::numpy, double>(
-            output_data, 2, shape, owner);
+        return nb::cast(nb::ndarray<nb::numpy, double>(output_data, 2, shape, owner));
     });
     module.def("_verify_runtime", [](const char* path, const char* proj_database) {
         using dataset_ptr = std::unique_ptr<GDALDataset, decltype(&GDALClose)>;
