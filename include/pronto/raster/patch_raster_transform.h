@@ -20,7 +20,10 @@
 #include <pronto/raster/io.h>
 
 #include <deque>
+#include <cstdint>
+#include <limits>
 #include <memory>
+#include <stdexcept>
 #include <type_traits>  //is_same 
 #include <vector>
 
@@ -40,7 +43,7 @@ namespace pronto {
     struct patch_info
     {
       int m_area;
-      int m_perimeter;
+      std::int64_t m_perimeter;
       int m_category;
       int m_id;
     };
@@ -70,6 +73,19 @@ namespace pronto {
       std::shared_ptr<std::vector<patch_info> > m_patch_info;
     };
 
+    inline void validate_patch_labeling_size(int rows, int cols)
+    {
+      if (rows < 0 || cols < 0) {
+        throw std::invalid_argument("patch labeling dimensions must be non-negative");
+      }
+      const auto cell_count = static_cast<std::uint64_t>(rows) *
+          static_cast<std::uint64_t>(cols);
+      if (cell_count > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+        throw std::length_error(
+          "patch labeling supports at most INT_MAX source cells");
+      }
+    }
+
     template<class Raster, contiguity Contiguity>
     class patch_raster_transform
     {
@@ -92,6 +108,7 @@ namespace pronto {
         , m_index_raster_initialized(false)
         , m_patch_raster_initialized(false)
       {
+        validate_patch_labeling_size(m_rows, m_cols);
         create_index_raster();
 
         m_patch_info = std::make_shared<std::vector<patch_info> >();
@@ -199,7 +216,7 @@ namespace pronto {
               }
               int this_val = static_cast<int>(recursive_get_value(source_value));
               int this_area = 1;
-              int this_perim = 0;
+              std::int64_t this_perim = 0;
               int this_index = static_cast<int>(m_patch_info->size());
 
               index_begin[index_coord] = static_cast<int>(m_patch_info->size());

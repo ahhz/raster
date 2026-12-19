@@ -154,6 +154,14 @@ if(CREATE_PRONTO_RASTER_TEST)
 	
 	target_link_libraries(pronto_test PRIVATE pronto_raster)
 	target_link_libraries(pronto_test PRIVATE GTest::gtest_main)
+	enable_testing()
+	add_test(NAME pronto_test COMMAND pronto_test)
+
+	add_executable(pronto_indicator_test
+		${CMAKE_CURRENT_SOURCE_DIR}/tests/moving_window_indicator_tests.cpp
+	)
+	target_link_libraries(pronto_indicator_test PRIVATE pronto_raster GTest::gtest_main)
+	add_test(NAME pronto_indicator_test COMMAND pronto_indicator_test)
 endif()
 
 ################################################################

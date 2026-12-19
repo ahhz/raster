@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <memory> //shared_ptr
+#include <stdexcept>
 
 namespace pronto
 {
@@ -31,7 +32,10 @@ namespace pronto
       using value_type = T;
 
       block_iterator()
-        : m_pos(nullptr)
+        : m_get(&block_iterator::get_nothing)
+        , m_put(&block_iterator::put_nothing)
+        , m_pos(nullptr)
+        , m_stride(1)
       {}
 
       block_iterator(GDALDataType data_type, GDALAccess access_type, char* block_start)
@@ -45,6 +49,7 @@ namespace pronto
         case GDT_Int32:    set_accessors<int32_t>(access_type);    break;
         case GDT_UInt32:   set_accessors<uint32_t>(access_type);   break;
         case GDT_UInt64:   set_accessors<uint64_t>(access_type);   break;
+        case GDT_Int64:    set_accessors<int64_t>(access_type);    break;
         case GDT_Float32:  set_accessors<float>(access_type);      break;
         case GDT_Float64:  set_accessors<double>(access_type);     break;
           // Complex numbers not currently supported
@@ -53,7 +58,7 @@ namespace pronto
           //case GDT_CInt32:   set_accessors<cint32_t>();   break;
           //case GDT_CFloat32: set_accessors<cfloat32_t>(); break;
           //case GDT_CFloat64: set_accessors<cfloat64_t>(); break;
-        default: break;
+        default: throw std::invalid_argument("unsupported GDAL raster data type");
 
         }
         m_stride = GDALGetDataTypeSize(data_type) / 8;
@@ -116,6 +121,11 @@ namespace pronto
       static value_type get_special(const void* const source)
       {
         return static_cast<value_type>(*static_cast<const U*>(source));
+      }
+
+      static value_type get_nothing(const void*)
+      {
+        throw std::invalid_argument("dereferencing an uninitialized GDAL block iterator");
       }
 
       template<typename U> 

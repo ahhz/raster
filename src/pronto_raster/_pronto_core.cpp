@@ -100,7 +100,10 @@ struct class_value {
 
     int operator()(double value) const {
         constexpr int missing = std::numeric_limits<int>::min();
-        if (std::isnan(value) || (has_nodata && value == nodata)) return missing;
+        if (std::isnan(value) ||
+            (has_nodata && (std::isnan(nodata) ? std::isnan(value) : value == nodata))) {
+            return missing;
+        }
         if (!std::isfinite(value) || std::trunc(value) != value ||
             value < missing + 1.0 || value > std::numeric_limits<int>::max()) {
             throw std::invalid_argument("landscape metric inputs must contain Int32 class values");
@@ -230,15 +233,29 @@ native_metric parse_metric(const std::string& metric) {
 }
 
 int window_cell_count(bool circular, double radius) {
+    if (!std::isfinite(radius) || radius < 0.0) {
+        throw std::invalid_argument("window radius must be finite and non-negative");
+    }
+    if (std::floor(radius) >
+        (static_cast<double>(std::numeric_limits<int>::max()) - 1.0) / 2.0) {
+        throw std::invalid_argument("window contains too many cells");
+    }
     const int extent = static_cast<int>(std::floor(radius));
-    if (!circular) return (2 * extent + 1) * (2 * extent + 1);
-    int count = 0;
+    const std::int64_t side = 2 * static_cast<std::int64_t>(extent) + 1;
+    if (side * side > std::numeric_limits<int>::max()) {
+        throw std::invalid_argument("window contains too many cells");
+    }
+    if (!circular) return static_cast<int>(side * side);
+    std::int64_t count = 0;
     for (int row = -extent; row <= extent; ++row) {
         const int half_width = static_cast<int>(
             std::sqrt(radius * radius - row * row));
         count += 2 * half_width + 1;
+        if (count > std::numeric_limits<int>::max()) {
+            throw std::invalid_argument("window contains too many cells");
+        }
     }
-    return count;
+    return static_cast<int>(count);
 }
 
 using result_sink = std::function<void(int, int, double)>;
@@ -486,12 +503,84 @@ std::optional<pixel_bounds> parse_pixel_bounds(const std::vector<double>& bounds
                                                int rows, int cols) {
     if (bounds.empty()) return std::nullopt;
     if (bounds.size() != 4) throw std::invalid_argument("bounds must contain four values");
-    return pixel_bounds{
-        std::clamp(static_cast<int>(std::floor(bounds[0])), 0, rows),
-        std::clamp(static_cast<int>(std::floor(bounds[1])), 0, cols),
-        std::clamp(static_cast<int>(std::ceil(bounds[2])), 0, rows),
-        std::clamp(static_cast<int>(std::ceil(bounds[3])), 0, cols)
+    if (!std::all_of(bounds.begin(), bounds.end(),
+                     [](double value) { return std::isfinite(value); }) ||
+        bounds[0] > bounds[2] || bounds[1] > bounds[3]) {
+        throw std::invalid_argument("bounds must be finite and ordered");
+    }
+    const auto clamp_floor = [](double value, int limit) {
+        const double rounded = std::floor(value);
+        if (rounded <= 0.0) return 0;
+        if (rounded >= limit) return limit;
+        return static_cast<int>(rounded);
     };
+    const auto clamp_ceil = [](double value, int limit) {
+        const double rounded = std::ceil(value);
+        if (rounded <= 0.0) return 0;
+        if (rounded >= limit) return limit;
+        return static_cast<int>(rounded);
+    };
+    return pixel_bounds{
+        clamp_floor(bounds[0], rows),
+        clamp_floor(bounds[1], cols),
+        clamp_ceil(bounds[2], rows),
+        clamp_ceil(bounds[3], cols)
+    };
+}
+
+pixel_bounds parse_map_bounds(const std::vector<double>& bounds,
+                              const double* geotransform,
+                              int rows, int cols) {
+    if (bounds.size() != 4 ||
+        !std::all_of(bounds.begin(), bounds.end(),
+                     [](double value) { return std::isfinite(value); }) ||
+        bounds[0] > bounds[2] || bounds[1] > bounds[3]) {
+        throw std::invalid_argument(
+            "map bounds must contain four finite ordered values");
+    }
+    const double row_min = (geotransform[3] - bounds[3]) / -geotransform[5];
+    const double col_min = (bounds[0] - geotransform[0]) / geotransform[1];
+    const double row_max = (geotransform[3] - bounds[1]) / -geotransform[5];
+    const double col_max = (bounds[2] - geotransform[0]) / geotransform[1];
+    if (!std::isfinite(row_min) || !std::isfinite(col_min) ||
+        !std::isfinite(row_max) || !std::isfinite(col_max)) {
+        throw std::invalid_argument("map bounds exceed the supported coordinate range");
+    }
+    const auto clamp_floor = [](double value, int limit) {
+        const double rounded = std::floor(value);
+        if (rounded <= 0.0) return 0;
+        if (rounded >= limit) return limit;
+        return static_cast<int>(rounded);
+    };
+    const auto clamp_ceil = [](double value, int limit) {
+        const double rounded = std::ceil(value);
+        if (rounded <= 0.0) return 0;
+        if (rounded >= limit) return limit;
+        return static_cast<int>(rounded);
+    };
+    return pixel_bounds{
+        clamp_floor(row_min, rows),
+        clamp_floor(col_min, cols),
+        clamp_ceil(row_max, rows),
+        clamp_ceil(col_max, cols)
+    };
+}
+
+bool supported_band_type(GDALDataType type) {
+    switch (type) {
+    case GDT_Byte:
+    case GDT_Int16:
+    case GDT_UInt16:
+    case GDT_Int32:
+    case GDT_UInt32:
+    case GDT_Int64:
+    case GDT_UInt64:
+    case GDT_Float32:
+    case GDT_Float64:
+        return true;
+    default:
+        return false;
+    }
 }
 }
 
@@ -551,10 +640,12 @@ NB_MODULE(_pronto_core, module)
         if (shape_name != "square" && shape_name != "circle") {
             throw std::invalid_argument("window shape must be 'square' or 'circle'");
         }
-        if (window_size < 0.0) {
-            throw std::invalid_argument("window radius must not be negative");
-        }
+        window_cell_count(shape_name == "circle", window_size);
         const native_metric metric = parse_metric(metric_name);
+        if (target_valid && !target_bounds.empty()) {
+            throw std::invalid_argument(
+                "target_bounds cannot be combined with target_bounds='valid'");
+        }
         const bool has_nodata_override = nodata_override_object.has_value();
         const double nodata_override = nodata_override_object.value_or(0.0);
         int rows;
@@ -569,6 +660,10 @@ NB_MODULE(_pronto_core, module)
             std::unique_ptr<GDALDataset, decltype(&GDALClose)> source_owner(source, &GDALClose);
             GDALRasterBand* band = source->GetRasterBand(1);
             if (!band) throw std::runtime_error("Source raster has no raster band");
+            if (!supported_band_type(band->GetRasterDataType())) {
+                throw std::invalid_argument(
+                    "file raster must use a supported real numeric GDAL data type");
+            }
             cols = source->GetRasterXSize();
             rows = source->GetRasterYSize();
             int has_band_nodata = 0;
@@ -577,13 +672,7 @@ NB_MODULE(_pronto_core, module)
             const double nodata_value = has_nodata_override
                 ? nodata_override
                 : (has_band_nodata ? source_nodata : 0.0);
-            if (has_nodata && (!std::isfinite(nodata_value) ||
-                               std::trunc(nodata_value) != nodata_value ||
-                               nodata_value < std::numeric_limits<int>::min() ||
-                               nodata_value > std::numeric_limits<int>::max())) {
-                throw std::invalid_argument("NoData value must be an Int32 class value");
-            }
-            const int nodata = static_cast<int>(nodata_value);
+            constexpr int nodata = std::numeric_limits<int>::min();
 
             double geotransform[6];
             if (output_transform.size() == 6) {
@@ -604,34 +693,12 @@ NB_MODULE(_pronto_core, module)
                     "Only north-up, non-rotated raster geotransforms are supported");
             }
             pixel_bounds source_pixels{0, 0, rows, cols};
-            if (source_bounds.size() == 4) {
-                source_pixels.row_min = std::clamp(
-                    static_cast<int>(std::floor((geotransform[3] - source_bounds[3]) /
-                                                -geotransform[5])), 0, rows);
-                source_pixels.col_min = std::clamp(
-                    static_cast<int>(std::floor((source_bounds[0] - geotransform[0]) /
-                                                geotransform[1])), 0, cols);
-                source_pixels.row_max = std::clamp(
-                    static_cast<int>(std::ceil((geotransform[3] - source_bounds[1]) /
-                                               -geotransform[5])), 0, rows);
-                source_pixels.col_max = std::clamp(
-                    static_cast<int>(std::ceil((source_bounds[2] - geotransform[0]) /
-                                               geotransform[1])), 0, cols);
+            if (!source_bounds.empty()) {
+                source_pixels = parse_map_bounds(source_bounds, geotransform, rows, cols);
             }
             pixel_bounds target_pixels{0, 0, rows, cols};
-            if (target_bounds.size() == 4) {
-                target_pixels.row_min = std::clamp(
-                    static_cast<int>(std::floor((geotransform[3] - target_bounds[3]) /
-                                                -geotransform[5])), 0, rows);
-                target_pixels.col_min = std::clamp(
-                    static_cast<int>(std::floor((target_bounds[0] - geotransform[0]) /
-                                                geotransform[1])), 0, cols);
-                target_pixels.row_max = std::clamp(
-                    static_cast<int>(std::ceil((geotransform[3] - target_bounds[1]) /
-                                               -geotransform[5])), 0, rows);
-                target_pixels.col_max = std::clamp(
-                    static_cast<int>(std::ceil((target_bounds[2] - geotransform[0]) /
-                                               geotransform[1])), 0, cols);
+            if (!target_bounds.empty()) {
+                target_pixels = parse_map_bounds(target_bounds, geotransform, rows, cols);
             }
             if (target_valid) {
                 const int radius = static_cast<int>(std::floor(window_size));
@@ -640,8 +707,10 @@ NB_MODULE(_pronto_core, module)
                     source_pixels.row_max - radius, source_pixels.col_max - radius};
             }
 
-            auto raw_raster = pr::make_gdalrasterdata_view<
-                int, pr::iteration_type::multi_pass, pr::access::read_only>(band);
+            auto source_raster = pr::make_gdalrasterdata_view<
+                double, pr::iteration_type::multi_pass, pr::access::read_only>(band);
+            auto raw_raster = pr::transform(
+                class_value{has_nodata, nodata_value}, source_raster);
             auto domain_raster = raw_raster.sub_raster(
                 source_pixels.row_min, source_pixels.col_min,
                 source_pixels.row_max - source_pixels.row_min,
@@ -660,7 +729,7 @@ NB_MODULE(_pronto_core, module)
                 output_writer writer(cols, source_pixels, target_pixels,
                                      return_array ? &output : nullptr,
                                      result ? result->GetRasterBand(1) : nullptr);
-                evaluate_raster(domain_raster, has_nodata, nodata, shape_name == "circle",
+                evaluate_raster(domain_raster, true, nodata, shape_name == "circle",
                                 window_size, connectivity, edge_mode, metric, area_scale,
                                 std::ref(writer));
             }
@@ -716,9 +785,7 @@ NB_MODULE(_pronto_core, module)
         if (shape_name != "square" && shape_name != "circle") {
             throw std::invalid_argument("window shape must be 'square' or 'circle'");
         }
-        if (window_size < 0.0) {
-            throw std::invalid_argument("window radius must not be negative");
-        }
+        window_cell_count(shape_name == "circle", window_size);
         std::vector<double> source_bounds =
             source_bounds_object.is_none()
                 ? std::vector<double>{}

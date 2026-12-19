@@ -39,8 +39,12 @@ class Square:
     unit: str = "pixels"
 
     def __post_init__(self):
-        if self.width <= 0:
-            raise ValueError("Square.width must be positive")
+        try:
+            width = float(self.width)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Square.width must be a positive odd integer") from exc
+        if not math.isfinite(width) or width <= 0 or not width.is_integer() or int(width) % 2 == 0:
+            raise ValueError("Square.width must be a positive odd integer")
         if self.unit != "pixels":
             raise ValueError("only pixel units are currently supported")
 
@@ -51,8 +55,12 @@ class Circle:
     unit: str = "pixels"
 
     def __post_init__(self):
-        if self.radius <= 0:
-            raise ValueError("Circle.radius must be positive")
+        try:
+            radius = float(self.radius)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Circle.radius must be finite and positive") from exc
+        if not math.isfinite(radius) or radius <= 0:
+            raise ValueError("Circle.radius must be finite and positive")
         if self.unit != "pixels":
             raise ValueError("only pixel units are currently supported")
 
@@ -166,9 +174,15 @@ def _bounds_as_pixels(bounds, geotransform, rows, cols):
         return []
     if isinstance(bounds, str):
         raise ValueError("target_bounds='valid' must be resolved before the native call")
-    values = tuple(bounds)
+    try:
+        values = tuple(float(value) for value in bounds)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("bounds must contain four finite numeric values") from exc
     if len(values) != 4:
         raise ValueError("bounds must contain (xmin, ymin, xmax, ymax)")
+    if (not all(math.isfinite(value) for value in values) or
+            values[0] > values[2] or values[1] > values[3]):
+        raise ValueError("bounds must contain finite values in increasing order")
     if geotransform is None:
         xmin, ymin, xmax, ymax = values
         return [
@@ -182,10 +196,17 @@ def _bounds_as_pixels(bounds, geotransform, rows, cols):
     origin_y = geotransform[3]
     pixel_height = geotransform[5]
     xmin, ymin, xmax, ymax = values
-    col0 = int(math.floor((xmin - origin_x) / pixel_width))
-    col1 = int(math.ceil((xmax - origin_x) / pixel_width))
-    row0 = int(math.floor((ymax - origin_y) / pixel_height))
-    row1 = int(math.ceil((ymin - origin_y) / pixel_height))
+    col0_value = (xmin - origin_x) / pixel_width
+    col1_value = (xmax - origin_x) / pixel_width
+    row0_value = (ymax - origin_y) / pixel_height
+    row1_value = (ymin - origin_y) / pixel_height
+    if not all(math.isfinite(value) for value in
+               (col0_value, col1_value, row0_value, row1_value)):
+        raise ValueError("bounds exceed the supported coordinate range")
+    col0 = int(math.floor(col0_value))
+    col1 = int(math.ceil(col1_value))
+    row0 = int(math.floor(row0_value))
+    row1 = int(math.ceil(row1_value))
     return [
         max(0, min(rows, row0)),
         max(0, min(cols, col0)),
@@ -211,8 +232,7 @@ def _xarray_output(values, metric, *, dims=None, coords=None, attrs=None):
     import xarray as xr
     attrs = dict(attrs or {})
     attrs["nodata"] = -9999.0
-    if "_FillValue" in attrs:
-        attrs["_FillValue"] = -9999.0
+    attrs["_FillValue"] = -9999.0
     return xr.DataArray(
         values,
         dims=dims if dims is not None else ("y", "x"),
@@ -381,10 +401,6 @@ def moving_window(
     if output == "geotiff":
         return Path(out_path)
     if output == "xarray" or (output is None and xarray_dims is not None):
-        if output is None:
-            import xarray as xr
-            return xr.DataArray(result, dims=xarray_dims, coords=xarray_coords,
-                                name=_metric_output_name(metric), attrs=xarray_attrs)
         return _xarray_output(result, metric, dims=xarray_dims, coords=xarray_coords,
                               attrs=xarray_attrs)
     return result

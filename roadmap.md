@@ -70,23 +70,23 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 - [ ] Continue verifying memory use and correctness on large rasters while retaining the existing window views. A 3072 × 3072 Shannon GeoTIFF test with a 16 MiB GDAL cache peaked 18,345,984 bytes above the starting working set, versus 75,497,472 bytes for a full Float64 result; this uniform input does not cover the high-cardinality and patch-labeling risks below.
 
 ### Pre-PyPI Review Findings
-- [ ] **Prevent crashes on unsupported GDAL band types.** An Int64 GeoTIFF causes an access violation because [block access](./include/pronto/raster/gdal_block.h) has no Int64 accessor and leaves its function pointer unset. Support such types safely or reject them explicitly before iteration; add subprocess regression tests and cover other unsupported types.
-- [ ] **Validate file-backed class values and NoData consistently with arrays.** [The file path](./src/pronto_raster/_pronto_core.cpp) casts raster values directly to `int`: a fractional GeoTIFF is silently truncated even though the same NumPy input raises an error. Check fractional, out-of-range, NaN and NoData values without losing streaming, and test file/array parity.
-- [ ] **Correct default xarray NoData metadata.** [The default xarray return](./src/pronto_raster/__init__.py) copies the input's `nodata` and `_FillValue`, even though output NoData is `-9999`. For an input whose NoData is `0`, a valid output `0` is incorrectly marked missing while `-9999` is not. Align default and explicit xarray outputs and add a round-trip regression.
-- [ ] **Validate file bounds and window sizes.** File inputs silently ignore a bounds tuple of the wrong length, while arrays reject it; validate shape, order and finite values consistently. `Square(2)` currently computes a one-cell square, so reject or explicitly define even and fractional widths; also validate non-finite sizes before native conversion.
-- [ ] **Bound Shannon histogram state.** [The Shannon counter](./include/pronto/raster/indicator/shannon_diversity.h) retains zero-count categories after subtraction. Long scans with many distinct classes can accumulate old keys, increasing memory and extraction work beyond the active window. Remove inactive entries safely, including weighted cases, and test high-cardinality streams.
-- [ ] **Validate patch-labeling resource limits.** Whole-source labeling is intentional, but its patch metadata and traversal queue can grow with the selected source domain; indices and patch areas also use `int`. Measure fragmented and large-patch inputs, establish supported limits and failure handling, and preserve the existing whole-source semantics.
+- [x] **Prevent crashes on unsupported GDAL band types.** [Block access](./include/pronto/raster/gdal_block.h) now supports Int64 and throws for unsupported types instead of leaving accessor pointers unset. File-backed moving windows reject unsupported band types before iteration; native tests cover Int64 and complex data.
+- [x] **Validate file-backed class values and NoData consistently with arrays.** [File inputs](./src/pronto_raster/_pronto_core.cpp) now stream values through a double-typed GDAL view and validate Int32 class values before conversion. Fractional and out-of-range values are rejected, and fractional NoData and NaN behavior are covered by file/array parity tests.
+- [x] **Correct default xarray NoData metadata.** [Default and explicit xarray outputs](./src/pronto_raster/__init__.py) now both set `nodata` and `_FillValue` to the output sentinel `-9999`; regression coverage confirms valid zero-valued output is not masked by input NoData metadata.
+- [x] **Validate file bounds and window sizes.** Pixel and file bounds now require four finite, ordered values. `Square.width` must be a positive odd integer, `Circle.radius` must be finite and positive, and native window-cell counts are checked before conversion or iteration.
+- [x] **Bound Shannon histogram state.** [The Shannon counter](./include/pronto/raster/indicator/shannon_diversity.h) now uses an unordered map and active-contribution reference counts to erase inactive classes, including weighted contributions. Native regression tests cover high-cardinality and weighted updates.
+- [ ] **Validate patch-labeling resource limits.** Whole-source labeling is intentional. A source-size guard now rejects more than `INT_MAX` cells to protect 32-bit patch indices, and patch perimeter counts use 64-bit integers. Still measure fragmented and large-patch memory use and establish a practical resource limit and failure behavior.
 
 ### 4. Validation, Testing & Launch
 - [x] **Python Binding Integration Tests (`pytest`)**
   - Combine pixel windows, metric objects/shorthands, source/target bounds, and strict/partial edge modes.
   - Cover NumPy and xarray inputs, NoData, patch connectivity, supported input integer types, result names/dimensions, and Contagion's explicit unsupported error.
-  - The latest Linux wheel run passed 55 tests and skipped two file-backed circular metric cases because `rasterio` is not installed.
+  - The last Linux run before the dependency-free GeoTIFF fixtures passed 55 tests and skipped two file-backed circular metric cases because `rasterio` was not installed.
 - [ ] **Expand wheel and bounds coverage**
-  - Run the two file-backed cases in wheel CI using `rasterio` as a test-only dependency, or replace their fixture with an equivalent dependency-free GeoTIFF fixture.
+  - [x] Replace the `rasterio`-dependent circular file fixtures with a dependency-free GeoTIFF fixture so both cases run in wheel CI.
   - Extend asymmetric source/target bounds and `target_bounds="valid"` coverage beyond the existing array and georeferenced GeoTIFF cases.
-  - Test each built wheel on supported newer CPython versions and check streamed file-backed memory use.
-  - Add native C++ test execution to CI; the wheel build disables the C++ test target.
+  - [ ] Test each built `cp312-abi3` wheel on CPython 3.13 and 3.14 and check streamed file-backed memory use; the new interpreter steps await a CI run.
+  - [x] Add focused native C++ indicator regression tests to the wheel workflow; the local Windows target passes, and the first CI run is pending.
 - [x] **GeoTIFF Output Verification (single metric)**
   - Test file-backed GeoTIFF input/output, dimensions, geotransform/projection preservation, band description, and NoData metadata/round-tripping.
   - Multi-metric/multiband output is not required for v0.4.
@@ -108,12 +108,12 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
   - Publish v0.4.0 to PyPI only after the pre-publication findings are addressed and release readiness and timing are agreed; benchmark publication is not a prerequisite at this stage.
 
 ### Immediate Next Steps
-1. **Resolve review findings**
-   - Fix file input safety and correctness, xarray NoData, bounds and window validation, and Shannon histogram growth; add regression tests.
+1. **Finish patch-labeling resource validation**
+   - Measure fragmented and large-patch inputs; determine whether the current whole-source metadata and traversal memory needs a practical cap or a bounded-memory implementation.
 2. **Validate out-of-core file output**
    - Check memory use on representative large rasters and patch metrics.
 3. **Strengthen wheel validation**
-   - Run the skipped file-backed tests and test existing wheels on newer supported CPython versions.
+   - Dependency-free GeoTIFF fixtures now include the previously skipped file-backed cases; verify the new Python 3.13/3.14 and native C++ CI steps on the next run.
 4. **Prepare the release**
    - Verify the 0.4.0 distribution artifacts and defer publication until release readiness and timing are agreed.
 

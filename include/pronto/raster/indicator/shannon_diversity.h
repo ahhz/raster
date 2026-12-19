@@ -11,8 +11,10 @@
 
 #include <pronto/raster/optional.h>
 
-#include <numeric>
-#include <map>
+#include <cmath>
+#include <cstddef>
+#include <stdexcept>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -23,15 +25,50 @@ namespace pronto {
     {
       void increment(int index, double w)
       {
+        if (w == 0.0) return;
         counts[index] += w;
+        ++active_references[index];
       }
 
       void decrement(int index, double w)
       {
-        counts[index] -= w;
+        if (w == 0.0) return;
+        const auto count = counts.find(index);
+        const auto references = active_references.find(index);
+        if (count == counts.end() || references == active_references.end()) {
+          throw std::logic_error("cannot subtract an inactive Shannon class");
+        }
+        if (--references->second == 0) {
+          counts.erase(count);
+          active_references.erase(references);
+          shrink_if_sparse();
+        } else {
+          count->second -= w;
+        }
       }
 
-      std::map<int, double> counts;
+      void shrink_if_sparse()
+      {
+        const auto buckets = counts.bucket_count();
+        // Avoid allocation churn for the small histograms common in raster windows.
+        if (buckets > 32 &&
+            (counts.empty() || counts.size() < buckets / 4)) {
+          compact(counts);
+          compact(active_references);
+        }
+      }
+
+      template<class Map>
+      static void compact(Map& values)
+      {
+        Map replacement;
+        replacement.reserve(values.size());
+        replacement.insert(values.begin(), values.end());
+        values.swap(replacement);
+      }
+
+      std::unordered_map<int, double> counts;
+      std::unordered_map<int, std::size_t> active_references;
     };
     struct shannon_diversity
     {

@@ -10,14 +10,21 @@
 #define _SILENCE_TR1_NAMESPACE_DEPRECATION_WARNING
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <limits>
+#include <stdexcept>
+
 #include <pronto/raster/io.h>
 #include <pronto/raster/raster.h>
 #include <pronto/raster/moving_window_indicator.h>
 #include <pronto/raster/indicator/mean.h>
 #include <pronto/raster/indicator/edge_density.h>
 #include <pronto/raster/indicator/interspersion.h>
+#include <pronto/raster/indicator/shannon_diversity.h>
 #include <pronto/raster/indicator/count.h>
 #include <pronto/raster/nodata_transform.h>
+#include <pronto/raster/patch_raster_transform.h>
+#include <pronto/raster/gdal_block.h>
 
 namespace pr = pronto::raster;
 
@@ -113,4 +120,45 @@ TEST(RasterTest, CircularInterspersion) {
   ASSERT_EQ(output.size(), values.size());
   ASSERT_TRUE(output[6].has_value());
   EXPECT_NEAR(*output[6], std::log(2.0) / std::log(3.0), 1e-12);
+}
+
+TEST(RasterTest, ShannonCountsDiscardInactiveClasses) {
+  pr::shannon_diversity indicator;
+  for (int category = 0; category < 10000; ++category) {
+    indicator.add_sample(category);
+  }
+  const auto peak_bucket_count = indicator.cv.counts.bucket_count();
+  for (int category = 0; category < 10000; ++category) {
+    indicator.subtract_sample(category);
+  }
+  EXPECT_TRUE(indicator.cv.counts.empty());
+  EXPECT_LT(indicator.cv.counts.bucket_count(), peak_bucket_count);
+
+  for (int repeat = 0; repeat < 3; ++repeat) {
+    indicator.add_sample(1, 0.1);
+  }
+  for (int repeat = 0; repeat < 3; ++repeat) {
+    indicator.subtract_sample(1, 0.1);
+  }
+  EXPECT_TRUE(indicator.cv.counts.empty());
+}
+
+TEST(RasterTest, GdalBlockSupportsInt64AndRejectsComplexTypes) {
+  std::int64_t value = 42;
+  pr::block_iterator<double, pr::iteration_type::multi_pass, pr::access::read_only>
+      int64_iterator(GDT_Int64, GA_ReadOnly, reinterpret_cast<char*>(&value));
+  EXPECT_EQ(*int64_iterator, 42.0);
+
+  char complex_value[sizeof(std::int16_t) * 2]{};
+  EXPECT_THROW(
+      (pr::block_iterator<double, pr::iteration_type::multi_pass, pr::access::read_only>(
+          GDT_CInt16, GA_ReadOnly, complex_value)),
+      std::invalid_argument);
+}
+
+TEST(RasterTest, PatchLabelingRejectsUnrepresentableSourceSize) {
+  EXPECT_THROW(
+      pr::validate_patch_labeling_size(std::numeric_limits<int>::max(), 2),
+      std::length_error);
+  EXPECT_NO_THROW(pr::validate_patch_labeling_size(1024, 1024));
 }

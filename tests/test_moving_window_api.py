@@ -64,27 +64,51 @@ def _replace_float64_tiff_values(path, array):
     path.write_bytes(data)
 
 
-def _write_unreferenced_tiff(path, array):
+def _write_unreferenced_tiff(path, array, nodata=None):
     rows, cols = array.shape
+    dtype = np.dtype(array.dtype).newbyteorder("<")
+    if dtype.kind not in "iuf":
+        raise ValueError("test GeoTIFF helper supports integer and floating-point arrays")
+    sample_format = {"u": 1, "i": 2, "f": 3}[dtype.kind]
+    nodata_bytes = None if nodata is None else str(nodata).encode("ascii")
     entries = [
-        (256, 4, cols), (257, 4, rows), (258, 3, 64), (259, 3, 1),
+        (256, 4, cols), (257, 4, rows), (258, 3, dtype.itemsize * 8), (259, 3, 1),
         (262, 3, 1), (273, 4, 0), (277, 3, 1), (278, 4, rows),
-        (279, 4, rows * cols * 8), (284, 3, 1), (339, 3, 3),
+        (279, 4, rows * cols * dtype.itemsize), (284, 3, 1),
+        (339, 3, sample_format),
     ]
+    if nodata_bytes is not None:
+        entries.append((42113, 2, len(nodata_bytes)))
     pixel_offset = 8 + 2 + len(entries) * 12 + 4
+    nodata_offset = pixel_offset + rows * cols * dtype.itemsize
     data = bytearray(b"II" + struct.pack("<HIH", 42, 8, len(entries)))
     for tag, field_type, value in entries:
+        count = 1
         if tag == 273:
             value = pixel_offset
-        data.extend(struct.pack("<HHII", tag, field_type, 1, value))
+        elif tag == 42113:
+            count = len(nodata_bytes)
+            value = (
+                nodata_offset if count > 4
+                else int.from_bytes(nodata_bytes.ljust(4, b"\0"), "little")
+            )
+        data.extend(struct.pack("<HHII", tag, field_type, count, value))
     data.extend(struct.pack("<I", 0))
-    data.extend(np.asarray(array, dtype="<f8").tobytes())
+    data.extend(np.asarray(array, dtype=dtype).tobytes())
+    if nodata_bytes is not None:
+        data.extend(nodata_bytes)
     path.write_bytes(data)
 
 
 def test_window_and_metric_configuration_validation():
     with pytest.raises(ValueError):
         pr.Square(0)
+    for width in (2, 2.5, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="odd integer"):
+            pr.Square(width)
+    for radius in (float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="finite"):
+            pr.Circle(radius)
     with pytest.raises(ValueError):
         pr.Circle(1, unit="invalid")
     with pytest.raises(ValueError, match="pixel units"):
@@ -99,6 +123,8 @@ def test_window_and_metric_configuration_validation():
         pr.MeanPatchSize(unit="map")
     assert pr._coerce_metric("shdi") == pr.ShannonDiversity()
     assert pr._coerce_metric("area_am").weighted == "area"
+    with pytest.raises(ValueError, match="too many cells"):
+        pr.moving_window(np.ones((1, 1)), pr.Circle(1e100), "shdi")
 
 
 def test_shannon_square_partial_and_strict():
@@ -219,17 +245,11 @@ def test_large_circle_patch_metrics_use_whole_source_patches(connectivity):
 
 @pytest.mark.parametrize(("metric", "radius"), [("intersp", 1), ("area_mn", 25)])
 def test_circle_file_backed_matches_array(tmp_path, metric, radius):
-    rasterio = pytest.importorskip("rasterio")
     values = np.ones((64, 64), dtype=np.int16)
     values[:, 16:] = 2
     values[16:32, 24:40] = 3
     path = tmp_path / "circular.tif"
-    with rasterio.open(
-        path, "w", driver="GTiff", width=64, height=64, count=1,
-        dtype=values.dtype, nodata=0,
-        transform=rasterio.Affine(1, 0, 10, 0, -1, 10),
-    ) as output:
-        output.write(values, 1)
+    _write_unreferenced_tiff(path, values, nodata=0)
 
     file_result = pr.moving_window(path, pr.Circle(radius), metric, edge_mode="strict")
     array_result = pr.moving_window(values, pr.Circle(radius), metric, edge_mode="strict")
@@ -314,6 +334,59 @@ def test_float16_input_and_invalid_class_values():
     np.testing.assert_array_equal(result, [[0, 0], [0, -9999]])
     with pytest.raises(ValueError, match="Int32 class"):
         pr.moving_window(np.array([[1.5]], dtype=np.float16), pr.Square(1), "shdi")
+
+
+def test_invalid_bounds_are_rejected_for_arrays_and_files(tmp_path):
+    values = np.ones((3, 3), dtype=np.int16)
+    for bounds in ((0, 0, 1), (2, 0, 1, 2), (0, 0, float("nan"), 2)):
+        with pytest.raises(ValueError, match="bounds"):
+            pr.moving_window(values, pr.Square(1), "shdi", source_bounds=bounds)
+
+    source = tmp_path / "bounds.tif"
+    _write_unreferenced_tiff(source, values)
+    with pytest.raises(ValueError, match="bounds"):
+        pr.moving_window(source, pr.Square(1), "shdi", source_bounds=(0, 1))
+    with pytest.raises(ValueError, match="ordered"):
+        pr.moving_window(source, pr.Square(1), "shdi",
+                         target_bounds=(3, 0, 2, 3))
+
+
+def test_file_backed_int64_and_invalid_class_values(tmp_path):
+    valid = tmp_path / "int64.tif"
+    _write_unreferenced_tiff(valid, np.array([[1, 2]], dtype=np.int64))
+    result = pr.moving_window(valid, pr.Square(1), "shdi")
+    np.testing.assert_array_equal(result, [[0.0, 0.0]])
+
+    overflow = tmp_path / "overflow.tif"
+    _write_unreferenced_tiff(
+        overflow, np.array([[np.iinfo(np.int32).max + 1]], dtype=np.int64)
+    )
+    with pytest.raises(ValueError, match="Int32 class"):
+        pr.moving_window(overflow, pr.Square(1), "shdi")
+
+    fractional = tmp_path / "fractional.tif"
+    _write_unreferenced_tiff(fractional, np.array([[1.5]], dtype=np.float64))
+    with pytest.raises(ValueError, match="Int32 class"):
+        pr.moving_window(fractional, pr.Square(1), "shdi")
+
+
+def test_file_backed_fractional_nodata_matches_array_input(tmp_path):
+    xr = pytest.importorskip("xarray")
+    values = np.array([[3.5, 1.0]], dtype=np.float64)
+    source = tmp_path / "fractional-nodata.tif"
+    _write_unreferenced_tiff(source, values, nodata=3.5)
+    expected = pr.moving_window(
+        xr.DataArray(values, attrs={"nodata": 3.5}), pr.Square(1), "shdi"
+    )
+    actual = pr.moving_window(source, pr.Square(1), "shdi")
+    np.testing.assert_array_equal(actual, expected)
+
+    nan_values = np.array([[np.nan, 1.0]], dtype=np.float64)
+    nan_source = tmp_path / "nan.tif"
+    _write_unreferenced_tiff(nan_source, nan_values)
+    expected = pr.moving_window(nan_values, pr.Square(1), "shdi")
+    actual = pr.moving_window(nan_source, pr.Square(1), "shdi")
+    np.testing.assert_array_equal(actual, expected)
 
 
 @pytest.mark.parametrize("dtype", ["<f2", ">f2"])
@@ -422,6 +495,17 @@ def test_xarray_binding_preserves_dims_and_names_metric():
     assert result.dims == ("y", "x")
     assert result.name == "local_shdi"
     assert result.coords["x"].values.tolist() == [0, 1, 2]
+
+
+def test_default_xarray_output_uses_output_nodata_metadata():
+    xr = pytest.importorskip("xarray")
+    values = xr.DataArray(
+        np.array([[1, 1]], dtype=np.int16),
+        attrs={"nodata": 0, "_FillValue": 0},
+    )
+    result = pr.moving_window(values, pr.Square(1), "shdi")
+    np.testing.assert_array_equal(result.values, [[0.0, 0.0]])
+    assert result.attrs["nodata"] == result.attrs["_FillValue"] == -9999
 
 
 def test_explicit_array_outputs_and_strided_input():

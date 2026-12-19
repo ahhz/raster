@@ -19,7 +19,8 @@ The Python package provides frozen `Square` / `Circle` window objects,
 `ShannonDiversity`, `Interspersion`, `Contagion`, and `MeanPatchSize`
 configuration objects, plus `pr.moving_window()` for NumPy, xarray, and
 GDAL raster inputs. Release 0.4 accepts pixel units only; map-unit windows and
-map-area patch-size units are planned for Release 0.5.
+map-area patch-size units are planned for Release 0.5. Square widths must be
+positive odd integers; circle radii must be finite and positive.
 The wheel build tests an installed wheel by writing and reading a compressed
 GeoTIFF and looking up an EPSG coordinate system using the bundled PROJ database.
 If `PROJ_DATA` is already set, the package uses its search paths instead of
@@ -58,6 +59,8 @@ materialize them. Broadcast arrays with zero-stride dimensions are not yet
 supported; make a copy before passing them. Do not mutate an input array while
 it is being processed.
 Mean-patch metrics still label patches across the selected source domain.
+They reject domains larger than `INT_MAX` cells to avoid index overflow;
+memory use for large or highly fragmented domains remains data-dependent.
 The legacy file-input `out_path` form continues to write and return an array;
 in-memory inputs require explicit `output="geotiff"` to write a file.
 
