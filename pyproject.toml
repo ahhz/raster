@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pronto-raster"
-version = "0.4.0"
+version = "0.4.1"
 description = "Out-of-core moving-window analysis for raster data"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -13,6 +13,10 @@ dependencies = [
   "numpy>=1.26",
   "xarray>=2024",
 ]
+
+[project.urls]
+Repository = "https://github.com/ahhz/raster"
+Issues = "https://github.com/ahhz/raster/issues"
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"

@@ -10,6 +10,30 @@ If you are interested in submitting a patch for a new feature, please discuss th
 
 Fixes and additions to the tests, documentation and benchmarks are always welcome. 
 
+## Publishing Python wheels
+
+The [wheel workflow](./.github/workflows/wheels.yml) builds and tests wheels
+but does not publish them. Before a release, align the Python, CMake, and
+vcpkg versions, ensure the release tag points to the intended commit, and
+wait for the Windows, Linux, and macOS jobs to pass for that commit.
+
+Download and extract all three wheel artifacts from that successful run into
+an empty `wheelhouse` directory. Check that every filename has the intended
+version and that no older or locally built wheels are present. Then, on
+Windows, run:
+
+```powershell
+python -m pip install twine
+python -m twine check wheelhouse\*.whl
+python -m twine upload wheelhouse\*.whl
+```
+
+For manual PyPI uploads, use `__token__` as the username and enter a PyPI API
+token at the password prompt. Never commit or share the token. Once published,
+verify the package version and import in a fresh environment. PyPI recommends
+[Trusted Publishing](https://docs.pypi.org/trusted-publishers/) for automated
+releases instead of long-lived tokens.
+
 ## How do I start a discussion
 To start a discussion or pose questions, please use the Issues tracker of Github.
   

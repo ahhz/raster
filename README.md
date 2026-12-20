@@ -16,9 +16,10 @@ See the [full documentation](./docs/raster.md) for details. Or try the new [webs
 
 The Python package is built with CMake, vcpkg, nanobind, and scikit-build-core.
 The Python package provides frozen `Square` / `Circle` window objects,
-`ShannonDiversity`, `Interspersion`, `Contagion`, and `MeanPatchSize`
-configuration objects, plus `pr.moving_window()` for NumPy, xarray, and
-GDAL raster inputs. Release 0.4 accepts pixel units only; map-unit windows and
+`ShannonDiversity`, `Interspersion`, and `MeanPatchSize` metrics, plus
+`pr.moving_window()` for NumPy, xarray, and GDAL raster inputs. `Contagion`
+is not implemented and raises `NotImplementedError`.
+Release 0.4 accepts pixel units only; map-unit windows and
 map-area patch-size units are planned for Release 0.5. Square widths must be
 positive odd integers; circle radii must be finite and positive.
 The wheel build tests an installed wheel by writing and reading a compressed
@@ -98,8 +99,8 @@ The [moving-window notebook](examples/moving_window_demo.ipynb) maps a small
 ESA WorldCover crop, illustrates bounds and window footprints, and compares
 three metrics across window sizes and shapes. It includes a recorded
 `landscapemetrics` benchmark and instructions for an optional live rerun.
-Setup instructions cover local Jupyter and Google Colab; a compatible Pronto
-wheel is required because the package is not yet published on PyPI.
+Setup instructions cover local Jupyter and Google Colab and require a compatible
+Pronto wheel.
 
 ### Moving-window benchmark
 

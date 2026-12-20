@@ -8,7 +8,7 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 ## Release 0.4 — Core Moving-Window Engine & Python Package
 **Goal:** Deliver a rock-solid, pip-installable Python package capable of computing patch, composition, and edge metrics over large rasters using unweighted `Square` and `Circle` windows, with explicit `source_bounds` and `target_bounds` control.
 
-**Versioning:** The latest existing GitHub release is [0.3](https://github.com/ahhz/raster/releases/tag/0.3), so this release targets 0.4.0.
+**Versioning:** The first PyPI release targets 0.4.1. The existing [v0.4.1 GitHub release](https://github.com/ahhz/raster/releases/tag/v0.4.1) points to a commit with 0.4.0 package metadata and must be reconciled with the final release commit.
 
 **Release 0.4 unit scope:** Accept pixel units only. Map-unit windows and map/area-based patch-size units are deferred to Release 0.5.
 
@@ -78,19 +78,19 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 - [x] **Limit patch-labeling metadata and queue.** Whole-source labeling is intentional. The source-size guard rejects more than `INT_MAX` cells; labeling errors before exceeding 1,000,000 patches or 1,000,000 queued flood-fill cells. The latter limits the pending frontier, not total patch area. On Windows with a 16 MiB GDAL cache, prior to the patch-count cap, 2048 × 2048 file-backed `area_mn` increased peak working set by 30,273,536 bytes for a single patch versus 199,831,552 bytes for a 4-connected checkerboard. Circular `area_am` showed a similar contrast. These caps do not bound total memory. More robust resource checks and solutions are deferred to 0.5. See the [benchmark](./benchmarks/measure_streaming_memory.py) and [historical results](./benchmarks/results/streaming_memory_windows.csv).
   - Local native tests cover exactly 1,000,000 patches, an additional patch, NoData at the boundary, and a larger single patch. A reduced-limit queue test covers its boundary, error, and repeated failure; an actual 1,000,000-cell frontier has not been tested.
   - Python tests cover patch-count errors for array and file inputs and temporary-file cleanup. Queue-limit error propagation through Python has not been tested end to end. Failed GeoTIFF operations can leave an incomplete output file.
-- [x] **Fix GDAL iterator decrement across rows.** [`gdal_raster_iterator::decrement()`](./include/pronto/raster/gdal_raster_iterator.h) now tracks the beginning of each contiguous row/block segment rather than assuming it spans the full block width. Native regressions cover transformed iterators, narrow and offset subrasters, row and tile boundaries, and decrementing from the end. Local Windows tests pass; cross-platform CI must rerun.
+- [x] **Fix GDAL iterator decrement across rows.** [`gdal_raster_iterator::decrement()`](./include/pronto/raster/gdal_raster_iterator.h) now tracks the beginning of each contiguous row/block segment rather than assuming it spans the full block width. Native regressions cover transformed iterators, narrow and offset subrasters, row and tile boundaries, and decrementing from the end; they passed on all platforms in [CI](https://github.com/ahhz/raster/actions/runs/50660865634).
 
 ### 4. Validation, Testing & Launch
 - [x] **Python Binding Integration Tests (`pytest`)**
   - Combine pixel windows, metric objects/shorthands, source/target bounds, and strict/partial edge modes.
   - Cover NumPy and xarray inputs, NoData, patch connectivity, supported input integer types, result names/dimensions, and Contagion's explicit unsupported error.
-  - The dependency-free GeoTIFF fixtures allow the previously skipped file-backed circular metric cases to run in wheel CI; the last Linux CI run passed 61 cases on CPython 3.13 and 3.14. After the local patch-limit and queue changes, 63 cases and the wheel smoke test passed on Windows using the rebuilt editable extension.
+  - The dependency-free GeoTIFF fixtures allow the previously skipped file-backed circular metric cases to run in wheel CI. The patch-limit and queue changes passed cross-platform wheel CI in [run 50660865634](https://github.com/ahhz/raster/actions/runs/50660865634).
 - [ ] **Expand wheel and bounds coverage**
   - [x] Replace the `rasterio`-dependent circular file fixtures with a dependency-free GeoTIFF fixture so both cases run in wheel CI.
   - Extend asymmetric source/target bounds and `target_bounds="valid"` coverage beyond the existing array and georeferenced GeoTIFF cases.
-  - [x] Test each built `cp312-abi3` wheel on CPython 3.13 and 3.14; Windows, Linux, and macOS passed in [CI](https://github.com/ahhz/raster/actions/runs/50607136323), before the local iterator and patch-resource changes.
+  - [x] Test each built `cp312-abi3` wheel on CPython 3.13 and 3.14; Windows, Linux, and macOS passed in [CI](https://github.com/ahhz/raster/actions/runs/50660865634). That run built 0.4.0 wheels; rerun after the version update.
   - [x] Measure streamed file-backed output on synthetic Windows workloads. With a 16 MiB GDAL cache, 3072 × 3072 unique-class Shannon output increased peak working set by 32,882,688 bytes versus 75,497,472 bytes for a full Float64 output. A 1000 × 1000 checkerboard completed at the one-million-patch limit for both patch metrics, increasing peak working set by approximately 61 MB. Checks include output metadata and sample cells; larger windows and other platforms remain to be characterized.
-  - [x] Add focused native C++ indicator regression tests to the wheel workflow; all three platforms passed after the GCC portability fix. All nine current native tests pass locally on Windows; cross-platform CI remains to run on the current changes.
+  - [x] Add focused native C++ indicator regression tests to the wheel workflow; all three platforms passed including the iterator and resource-limit tests in [CI](https://github.com/ahhz/raster/actions/runs/50660865634).
 - [x] **GeoTIFF Output Verification (single metric)**
   - Test file-backed GeoTIFF input/output, dimensions, geotransform/projection preservation, band description, and NoData metadata/round-tripping.
   - Multi-metric/multiband output is not required for v0.4.
@@ -108,20 +108,21 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
   - [x] Fix padded-iterator crashes in circular interspersion and circular mean patch size; add native and Python regression tests.
   - [x] Benchmark circular interspersion and mean patch size against `landscapemetrics`, accounting for their metric semantics. See [CSV results](./benchmarks/results/landscapemetrics_metrics_comparison_circle.csv) and [plot](./benchmarks/results/landscapemetrics_metrics_comparison_circle.png).
 - [ ] **Release**
-  - The 0.4.0 platform wheels built and passed their configured tests in the [previous CI run](https://github.com/ahhz/raster/actions/runs/50607136323), before the local iterator and patch-resource changes. Rebuild and retest final distribution artifacts with those changes.
-  - Publish v0.4.0 to PyPI only after the pre-publication findings are addressed and release readiness and timing are agreed; benchmark publication is not a prerequisite at this stage.
+  - [ ] Rebuild and retest 0.4.1 platform wheels after the metadata version update; do not upload the 0.4.0 wheels from the existing tag.
+  - [ ] Reconcile the existing `v0.4.1` tag and GitHub release with the final tested commit before publishing.
+  - [ ] Check the three final wheel files with Twine and publish them to PyPI, then verify an installation from PyPI. Publication requires the owner's PyPI account and authorization.
 
 ### Immediate Next Steps
-1. **Run cross-platform validation**
-   - Rerun the wheel workflow on Windows, Linux, and macOS with the iterator and patch-resource regressions, including the reduced-limit queue test and Python patch-count error tests.
-2. **Validate out-of-core file output**
-   - Windows measurements cover Shannon and uniform/fragmented patch metrics; extend checks to larger windows and other platforms. Further high-cardinality Shannon checks are deferred to 0.5.
-3. **Prepare the release**
-   - Rebuild and verify the 0.4.0 distribution artifacts with the current changes; defer publication until release readiness and timing are agreed.
+1. **Prepare the release**
+   - Commit and push the 0.4.1 metadata changes, rerun the wheel workflow on all platforms, and reconcile the existing release tag with the tested commit.
+2. **Publish**
+   - Check and upload only the 0.4.1 wheels from the successful run; verify a fresh PyPI installation.
+3. **Continue validation**
+   - Extend streamed-output checks to larger windows and other platforms. Further high-cardinality Shannon checks are deferred to 0.5.
 
 ---
-## Release 0.4.1 — Minor refactoring
-**Goal:** Simplify the existing code and repository layout without changing the 0.4 Python API, metric definitions, or incremental window algorithms. Triage correctness issues as they are found; fix any release blockers before publication rather than waiting for 0.4.1.
+## Post-release — Minor refactoring (version to be determined)
+**Goal:** Simplify the existing code and repository layout without changing the 0.4 Python API, metric definitions, or incremental window algorithms. Triage correctness issues as they are found; fix release blockers before publication.
 
 - [ ] **Review the C++ public surface and repository layout**
   - Inventory the C++ headers, examples, and documentation against the 0.3 release and current supported API before moving or removing anything. Preserve public include paths or provide a deliberate migration path.
