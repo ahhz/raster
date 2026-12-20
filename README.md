@@ -59,10 +59,38 @@ materialize them. Broadcast arrays with zero-stride dimensions are not yet
 supported; make a copy before passing them. Do not mutate an input array while
 it is being processed.
 Mean-patch metrics still label patches across the selected source domain.
-They reject domains larger than `INT_MAX` cells to avoid index overflow;
-memory use for large or highly fragmented domains remains data-dependent.
+They reject domains larger than `INT_MAX` cells and raise an error if labeling
+would exceed 1,000,000 patches or 1,000,000 queued flood-fill cells. The queue
+limit applies to the pending patch frontier, not the patch's total area.
+Restrict `source_bounds` where appropriate. These limits do not bound total
+memory. A failed GeoTIFF operation may leave an incomplete output file; discard it.
 The legacy file-input `out_path` form continues to write and return an array;
 in-memory inputs require explicit `output="geotiff"` to write a file.
+
+### Streaming and patch memory benchmark
+
+The optional synthetic benchmark requires `rasterio` and `psutil` in addition
+to the package. It generates file-backed rasters, runs each case in a fresh
+process, checks sample output values and metadata, and records peak resident
+memory:
+
+```powershell
+python -m pip install rasterio psutil
+python benchmarks\measure_streaming_memory.py --patch-sizes 256 512 1000 --stream-sizes 1024 2048 3072 --csv benchmarks\results\streaming_memory_new.csv
+```
+
+The [recorded Windows results](benchmarks/results/streaming_memory_windows.csv)
+were obtained before the patch-count limit, with a 16 MiB GDAL cache and
+3-cell windows; the 2048 × 2048 checkerboard now exceeds the limit. For
+2048 × 2048 square mean-patch output, peak working set increased by about
+29 MiB for one uniform patch and
+191 MiB for a 4-connected checkerboard. A 3072 × 3072 unique-class Shannon
+output increased it by about 31 MiB, compared with 72 MiB for a full Float64
+result. These are measurements, not guaranteed limits: the baseline is taken
+after imports, and the process high-water mark may include earlier allocations.
+Peak usage depends on fragmentation, cache size, allocator, and platform.
+A subsequent 1000 × 1000 checkerboard (exactly one million patches) completed
+both patch metrics, with about 58 MiB peak working-set increase.
 
 ### Notebook demonstration
 

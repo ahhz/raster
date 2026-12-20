@@ -10,9 +10,11 @@
 #define _SILENCE_TR1_NAMESPACE_DEPRECATION_WARNING
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 #include <pronto/raster/io.h>
 #include <pronto/raster/raster.h>
@@ -81,9 +83,9 @@ bool test_moving_window()
   static_assert(pr::impls_advance<decltype(transformed.begin())>);
   if (transformed.end() - transformed.begin() != rows * cols) return false;
   auto iter = transformed.begin();
-  iter += 1;
+  iter += 2;
   --iter;
-  EXPECT_EQ(iter - transformed.begin(), 0);
+  EXPECT_EQ(iter - transformed.begin(), 1);
 
   return true;
 
@@ -93,6 +95,43 @@ bool test_moving_window()
 
 TEST(RasterTest, MovingWindowIndicator) {
   EXPECT_TRUE(test_moving_window());
+}
+
+TEST(RasterTest, GdalIteratorDecrementsAcrossRowsAndBlocks) {
+  constexpr int rows = 260;
+  constexpr int cols = 260;
+  auto raster = pr::create_temp<int>(rows, cols);
+  ASSERT_LT(raster.get_block_rows(), rows);
+  ASSERT_LT(raster.get_block_cols(), cols);
+  std::vector<int> values(rows * cols);
+  for (int i = 0; i < rows * cols; ++i) values[i] = i;
+  ASSERT_EQ(raster.get_band()->RasterIO(
+      GF_Write, 0, 0, cols, rows, values.data(), cols, rows,
+      GDT_Int32, 0, 0, nullptr), CE_None);
+
+  auto check_reverse = [](const auto& view, int first_row, int first_col) {
+    auto begin = view.begin();
+    auto iter = view.end();
+    for (int index = view.rows() * view.cols(); index > 0;) {
+      --iter;
+      --index;
+      ASSERT_EQ(iter - begin, index) << "index " << index;
+      EXPECT_EQ(static_cast<int>(*iter),
+          (first_row + index / view.cols()) * cols + first_col + index % view.cols())
+          << "index " << index;
+      auto next = iter;
+      ++next;
+      EXPECT_EQ(next - begin, index + 1) << "index " << index;
+    }
+    EXPECT_EQ(iter, begin);
+  };
+
+  check_reverse(raster.sub_raster(0, 0, 3, 2), 0, 0);
+  check_reverse(raster.sub_raster(1, 0, 3, cols), 1, 0);
+  check_reverse(raster.sub_raster(2, 0, 2, 256), 2, 0);
+  check_reverse(raster.sub_raster(2, 1, 2, 255), 2, 1);
+  check_reverse(raster.sub_raster(254, 1, 4, 258), 254, 1);
+  check_reverse(raster.sub_raster(254, 255, 4, 1), 254, 255);
 }
 
 TEST(RasterTest, WeightedWindowWithFloatWeights) {
@@ -179,4 +218,96 @@ TEST(RasterTest, PatchLabelingRejectsUnrepresentableSourceSize) {
       pr::validate_patch_labeling_size(std::numeric_limits<int>::max(), 2),
       std::length_error);
   EXPECT_NO_THROW(pr::validate_patch_labeling_size(1024, 1024));
+}
+
+TEST(RasterTest, PatchQueueLimitAllowsFullQueueAndKeepsFailure) {
+  bool limit_exceeded = false;
+  pr::detail::patch_labeling_queue queue(limit_exceeded, 2);
+  EXPECT_NO_THROW(queue.push_back({0, 0}));
+  EXPECT_NO_THROW(queue.push_back({0, 1}));
+  EXPECT_FALSE(limit_exceeded);
+  EXPECT_EQ(queue.front(), (std::pair<int, int>{0, 0}));
+  queue.pop_front();
+  EXPECT_NO_THROW(queue.push_back({1, 0}));
+  try {
+    queue.push_back({1, 1});
+    FAIL() << "expected flood-fill queue limit error";
+  } catch (const std::length_error& error) {
+    EXPECT_NE(std::string(error.what()).find("queued flood-fill cells"), std::string::npos);
+  }
+  EXPECT_TRUE(limit_exceeded);
+  queue.pop_front();
+  EXPECT_THROW(
+      queue.push_back({1, 1}),
+      std::length_error);
+  EXPECT_THROW(
+      pr::detail::validate_patch_queue_capacity(0, 1'000'000, limit_exceeded),
+      std::length_error);
+}
+
+TEST(RasterTest, PatchLabelingEnforcesPatchCountNotCellCount) {
+  constexpr int rows = 1000;
+  constexpr int cols = 1001;
+  auto raster = pr::create_temp<int>(rows, cols);
+  std::vector<int> values(rows * cols);
+  for (int row = 0; row < rows; ++row) {
+    for (int col = 0; col < cols; ++col) {
+      values[row * cols + col] = (row + col) % 2;
+    }
+  }
+  ASSERT_EQ(raster.get_band()->RasterIO(
+      GF_Write, 0, 0, cols, rows, values.data(), cols, rows,
+      GDT_Int32, 0, 0, nullptr), CE_None);
+
+  {
+    auto patches = pr::patch_raster(
+        raster.sub_raster(0, 0, rows, 1000), pr::rook_contiguity{});
+    auto begin = patches.begin();
+    ASSERT_TRUE((*begin).has_value());
+    EXPECT_EQ((*begin)->m_area, 1);
+    auto last = patches.end();
+    --last;
+    ASSERT_TRUE((*last).has_value());
+    EXPECT_EQ((*last)->m_id, 999999);
+  }
+  for (int row = 0; row < rows; ++row) values[row * cols + cols - 1] = -1;
+  ASSERT_EQ(raster.get_band()->RasterIO(
+      GF_Write, 0, 0, cols, rows, values.data(), cols, rows,
+      GDT_Int32, 0, 0, nullptr), CE_None);
+  {
+    auto valid = pr::nodata_to_optional(raster, -1);
+    auto patches = pr::patch_raster(valid, pr::rook_contiguity{});
+    EXPECT_NO_THROW(patches.begin());
+    auto last = patches.end();
+    --last;
+    EXPECT_FALSE((*last).has_value());
+    --last;
+    ASSERT_TRUE((*last).has_value());
+    EXPECT_EQ((*last)->m_id, 999999);
+  }
+  for (int row = 0; row < rows; ++row) {
+    values[row * cols + cols - 1] = (row + cols - 1) % 2;
+  }
+  ASSERT_EQ(raster.get_band()->RasterIO(
+      GF_Write, 0, 0, cols, rows, values.data(), cols, rows,
+      GDT_Int32, 0, 0, nullptr), CE_None);
+  {
+    auto patches = pr::patch_raster(raster, pr::rook_contiguity{});
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      try {
+        patches.begin();
+        FAIL() << "expected patch-count limit error";
+      } catch (const std::length_error& error) {
+        EXPECT_NE(std::string(error.what()).find("1,000,000 patches"), std::string::npos);
+      }
+    }
+  }
+  std::fill(values.begin(), values.end(), 1);
+  ASSERT_EQ(raster.get_band()->RasterIO(
+      GF_Write, 0, 0, cols, rows, values.data(), cols, rows,
+      GDT_Int32, 0, 0, nullptr), CE_None);
+  auto patches = pr::patch_raster(raster, pr::rook_contiguity{});
+  auto begin = patches.begin();
+  ASSERT_TRUE((*begin).has_value());
+  EXPECT_EQ((*begin)->m_area, rows * cols);
 }

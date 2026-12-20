@@ -26,7 +26,7 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
   - [x] Verify the wheel matrix exercises compressed GeoTIFF I/O and the bundled PROJ database on all three platforms ([CI run](https://github.com/ahhz/raster/actions/runs/49397556148)).
   - [x] Recheck the wheel matrix after the GCC/Clang portability fixes; all three wheels built, installed, and passed their configured tests on CPython 3.12 ([CI run](https://github.com/ahhz/raster/actions/runs/50396913413)).
   - [x] Recheck the wheel matrix after the output and float16 changes; all three platform jobs passed ([CI run](https://github.com/ahhz/raster/actions/runs/50487189419)).
-  - [ ] Test the same `cp312-abi3` wheels on newer supported CPython versions without rebuilding them.
+  - [x] Test the same `cp312-abi3` wheels on CPython 3.13 and 3.14 without rebuilding them; all three platforms passed ([CI run](https://github.com/ahhz/raster/actions/runs/50607136323)).
 
 ### 2. Python API & Spatial Windowing Semantics
 - [x] **Define Window & Metric Configuration Objects**
@@ -67,27 +67,30 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 
 **Current integration status:** `_moving_window_array()` wraps strided array inputs in a GDAL `MEM` raster and `_moving_window_file()` creates a GDAL raster view over the source band. Both dispatch through `moving_window_indicator()` and the existing square, circular, edge, or patch views. Explicit GeoTIFF output writes rows without a full-extent output buffer; NumPy and xarray outputs materialize the result. Array conversion may materialize Dask-backed inputs, broadcast dimensions with zero strides are rejected, and patch metrics retain whole-source patch labeling. Release 0.4 supports pixel units only.
 
-- [ ] Continue verifying memory use and correctness on large rasters while retaining the existing window views. A 3072 × 3072 Shannon GeoTIFF test with a 16 MiB GDAL cache peaked 18,345,984 bytes above the starting working set, versus 75,497,472 bytes for a full Float64 result; this uniform input does not cover the high-cardinality and patch-labeling risks below.
+- [ ] Continue verifying memory use and correctness on large rasters while retaining the existing window views. A 3072 × 3072 Shannon GeoTIFF test with a 16 MiB GDAL cache peaked 18,345,984 bytes above the starting working set, versus 75,497,472 bytes for a full Float64 result. Further high-cardinality Shannon resource checks are deferred to 0.5.
 
 ### Pre-PyPI Review Findings
 - [x] **Prevent crashes on unsupported GDAL band types.** [Block access](./include/pronto/raster/gdal_block.h) now supports Int64 and throws for unsupported types instead of leaving accessor pointers unset. File-backed moving windows reject unsupported band types before iteration; native tests cover Int64 and complex data.
 - [x] **Validate file-backed class values and NoData consistently with arrays.** [File inputs](./src/pronto_raster/_pronto_core.cpp) now stream values through a double-typed GDAL view and validate Int32 class values before conversion. Fractional and out-of-range values are rejected, and fractional NoData and NaN behavior are covered by file/array parity tests.
 - [x] **Correct default xarray NoData metadata.** [Default and explicit xarray outputs](./src/pronto_raster/__init__.py) now both set `nodata` and `_FillValue` to the output sentinel `-9999`; regression coverage confirms valid zero-valued output is not masked by input NoData metadata.
 - [x] **Validate file bounds and window sizes.** Pixel and file bounds now require four finite, ordered values. `Square.width` must be a positive odd integer, `Circle.radius` must be finite and positive, and native window-cell counts are checked before conversion or iteration.
-- [x] **Bound Shannon histogram state.** [The Shannon counter](./include/pronto/raster/indicator/shannon_diversity.h) now uses an unordered map and active-contribution reference counts to erase inactive classes, including weighted contributions. Native regression tests cover high-cardinality and weighted updates.
-- [ ] **Validate patch-labeling resource limits.** Whole-source labeling is intentional. A source-size guard now rejects more than `INT_MAX` cells to protect 32-bit patch indices, and patch perimeter counts use 64-bit integers. Still measure fragmented and large-patch memory use and establish a practical resource limit and failure behavior.
-- [ ] **Investigate GDAL iterator decrement across rows.** On a 3 × 2 temporary raster, advancing a transformed iterator by two cells and decrementing it reported a distance of 255 from the beginning instead of 1 in a local Windows test. Check [`gdal_raster_iterator::decrement()`](./include/pronto/raster/gdal_raster_iterator.h), block padding, affected call paths, and release impact; add a regression when fixing it.
+- [x] **Release inactive Shannon histogram state.** [The Shannon counter](./include/pronto/raster/indicator/shannon_diversity.h) now uses an unordered map and active-contribution reference counts to erase inactive classes, including weighted contributions. Native regression tests cover high-cardinality and weighted updates. Further checks on the number of simultaneously active classes are deferred to 0.5.
+- [x] **Limit patch-labeling metadata and queue.** Whole-source labeling is intentional. The source-size guard rejects more than `INT_MAX` cells; labeling errors before exceeding 1,000,000 patches or 1,000,000 queued flood-fill cells. The latter limits the pending frontier, not total patch area. On Windows with a 16 MiB GDAL cache, prior to the patch-count cap, 2048 × 2048 file-backed `area_mn` increased peak working set by 30,273,536 bytes for a single patch versus 199,831,552 bytes for a 4-connected checkerboard. Circular `area_am` showed a similar contrast. These caps do not bound total memory. More robust resource checks and solutions are deferred to 0.5. See the [benchmark](./benchmarks/measure_streaming_memory.py) and [historical results](./benchmarks/results/streaming_memory_windows.csv).
+  - Local native tests cover exactly 1,000,000 patches, an additional patch, NoData at the boundary, and a larger single patch. A reduced-limit queue test covers its boundary, error, and repeated failure; an actual 1,000,000-cell frontier has not been tested.
+  - Python tests cover patch-count errors for array and file inputs and temporary-file cleanup. Queue-limit error propagation through Python has not been tested end to end. Failed GeoTIFF operations can leave an incomplete output file.
+- [x] **Fix GDAL iterator decrement across rows.** [`gdal_raster_iterator::decrement()`](./include/pronto/raster/gdal_raster_iterator.h) now tracks the beginning of each contiguous row/block segment rather than assuming it spans the full block width. Native regressions cover transformed iterators, narrow and offset subrasters, row and tile boundaries, and decrementing from the end. Local Windows tests pass; cross-platform CI must rerun.
 
 ### 4. Validation, Testing & Launch
 - [x] **Python Binding Integration Tests (`pytest`)**
   - Combine pixel windows, metric objects/shorthands, source/target bounds, and strict/partial edge modes.
   - Cover NumPy and xarray inputs, NoData, patch connectivity, supported input integer types, result names/dimensions, and Contagion's explicit unsupported error.
-  - The last Linux run before the dependency-free GeoTIFF fixtures passed 55 tests and skipped two file-backed circular metric cases because `rasterio` was not installed.
+  - The dependency-free GeoTIFF fixtures allow the previously skipped file-backed circular metric cases to run in wheel CI; the last Linux CI run passed 61 cases on CPython 3.13 and 3.14. After the local patch-limit and queue changes, 63 cases and the wheel smoke test passed on Windows using the rebuilt editable extension.
 - [ ] **Expand wheel and bounds coverage**
   - [x] Replace the `rasterio`-dependent circular file fixtures with a dependency-free GeoTIFF fixture so both cases run in wheel CI.
   - Extend asymmetric source/target bounds and `target_bounds="valid"` coverage beyond the existing array and georeferenced GeoTIFF cases.
-  - [ ] Test each built `cp312-abi3` wheel on CPython 3.13 and 3.14 and check streamed file-backed memory use. Windows and macOS passed both interpreter tests in [CI](https://github.com/ahhz/raster/actions/runs/50600994239); Linux must be rerun.
-  - [x] Add focused native C++ indicator regression tests to the wheel workflow. Windows and macOS passed; Linux failed before wheel building on GCC's handling of nested `requires` folds. A portability fix requires a new CI run.
+  - [x] Test each built `cp312-abi3` wheel on CPython 3.13 and 3.14; Windows, Linux, and macOS passed in [CI](https://github.com/ahhz/raster/actions/runs/50607136323), before the local iterator and patch-resource changes.
+  - [x] Measure streamed file-backed output on synthetic Windows workloads. With a 16 MiB GDAL cache, 3072 × 3072 unique-class Shannon output increased peak working set by 32,882,688 bytes versus 75,497,472 bytes for a full Float64 output. A 1000 × 1000 checkerboard completed at the one-million-patch limit for both patch metrics, increasing peak working set by approximately 61 MB. Checks include output metadata and sample cells; larger windows and other platforms remain to be characterized.
+  - [x] Add focused native C++ indicator regression tests to the wheel workflow; all three platforms passed after the GCC portability fix. All nine current native tests pass locally on Windows; cross-platform CI remains to run on the current changes.
 - [x] **GeoTIFF Output Verification (single metric)**
   - Test file-backed GeoTIFF input/output, dimensions, geotransform/projection preservation, band description, and NoData metadata/round-tripping.
   - Multi-metric/multiband output is not required for v0.4.
@@ -105,18 +108,16 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
   - [x] Fix padded-iterator crashes in circular interspersion and circular mean patch size; add native and Python regression tests.
   - [x] Benchmark circular interspersion and mean patch size against `landscapemetrics`, accounting for their metric semantics. See [CSV results](./benchmarks/results/landscapemetrics_metrics_comparison_circle.csv) and [plot](./benchmarks/results/landscapemetrics_metrics_comparison_circle.png).
 - [ ] **Release**
-  - Rebuild and retest the 0.4.0 distribution artifacts after aligning Python, CMake, vcpkg and documentation version references.
+  - The 0.4.0 platform wheels built and passed their configured tests in the [previous CI run](https://github.com/ahhz/raster/actions/runs/50607136323), before the local iterator and patch-resource changes. Rebuild and retest final distribution artifacts with those changes.
   - Publish v0.4.0 to PyPI only after the pre-publication findings are addressed and release readiness and timing are agreed; benchmark publication is not a prerequisite at this stage.
 
 ### Immediate Next Steps
-1. **Finish patch-labeling resource validation**
-   - Measure fragmented and large-patch inputs; determine whether the current whole-source metadata and traversal memory needs a practical cap or a bounded-memory implementation.
+1. **Run cross-platform validation**
+   - Rerun the wheel workflow on Windows, Linux, and macOS with the iterator and patch-resource regressions, including the reduced-limit queue test and Python patch-count error tests.
 2. **Validate out-of-core file output**
-   - Check memory use on representative large rasters and patch metrics.
-3. **Strengthen wheel validation**
-   - Dependency-free GeoTIFF fixtures now include the previously skipped file-backed cases; rerun Linux native C++ and Python 3.13/3.14 wheel tests after the portability fix.
-4. **Prepare the release**
-   - Verify the 0.4.0 distribution artifacts and defer publication until release readiness and timing are agreed.
+   - Windows measurements cover Shannon and uniform/fragmented patch metrics; extend checks to larger windows and other platforms. Further high-cardinality Shannon checks are deferred to 0.5.
+3. **Prepare the release**
+   - Rebuild and verify the 0.4.0 distribution artifacts with the current changes; defer publication until release readiness and timing are agreed.
 
 ---
 ## Release 0.4.1 — Minor refactoring
@@ -142,21 +143,27 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
   - Run Python integration and installed-wheel tests on supported platforms, including GeoTIFF, NumPy/xarray, bounds, NoData, and strict/partial edges. Check existing performance and memory characteristics for representative file-backed and patch workloads.
 
 ## Release 0.4.2 — Buffered Lazy Raster Views
-**Goal:** Investigate and develop the incomplete [`buffered_raster_view.h`](./include/pronto/raster/buffered_raster_view.h) initiative. Pronto raster maps evaluate values lazily as they are iterated; buffering computed blocks may avoid repeated evaluation. Test the hypothesis that these buffers can participate in GDAL's LRU-managed block cache and improve performance.
+**Goal:** Investigate and develop the incomplete [`buffered_raster_view.h`](./include/pronto/raster/buffered_raster_view.h) initiative. Pronto raster maps evaluate values lazily as they are iterated; buffering computed blocks may avoid repeated evaluation. A common buffered raster interface could also hide the concrete source or expression type at block boundaries, simplifying operation interfaces and reducing template instantiations. Test the hypothesis that these buffers can participate in GDAL's LRU-managed block cache and improve performance.
 
 - [ ] **Establish the design**
   - Review the prototype, including its dependency on the removed `complex_numbers.h`, against the current raster concepts and GDAL block iterators.
+  - Explore type erasure at the block producer/access boundary: obtain a typed buffer through runtime dispatch, then iterate its pixels without per-pixel type-erasure dispatch. Distinguish erasing the source/expression type from deciding which pixel value types must remain supported.
+  - Design operations that accept buffered rasters and return lazily computed buffered rasters, so operation implementations can be localized and need not be instantiated for every combination of upstream expression types. Keep existing generic raster interfaces available; compare the design with the current per-iterator erasure in [`type_erased_raster.h`](./include/pronto/raster/type_erased_raster.h).
   - Determine how computed blocks could safely participate in GDAL's cache, including ownership, locking, eviction, and recomputation. Verify GDAL's actual cache and memory-limit behavior before committing to an approach.
   - Define when buffering is useful and how it is selected; preserve unbuffered lazy iteration, existing window algorithms, and bounded, out-of-core memory use. Do not materialize full rasters.
+  - Define block-boundary and neighborhood handling for local operations without changing the existing incremental square/circular window algorithms or whole-source patch-labeling semantics.
   - Define semantics for changing inputs, view and iterator lifetimes, NoData, errors, and concurrent access so cached results cannot silently become stale or invalid.
 - [ ] **Implement and verify the chosen approach**
   - Exercise cache hits, eviction and recomputation, partial blocks, subrasters, and repeated or interleaved iteration; compare results with the unbuffered views.
   - Benchmark single-pass and repeated-access workloads, including moving windows, across cache sizes. Measure runtime, recomputation, I/O, and peak memory, and document cases where buffering helps or adds overhead.
+  - Compare template instantiation counts, compile time, and binary size for representative operation chains, alongside per-block dispatch and buffer overhead. Confirm the proposed interface simplifies call sites without sacrificing correctness or streaming behavior.
 
 ## Release 0.5 — Multi-Scale Analysis, Distance-Weighted Kernels & Expanded Metrics
 **Goal:** Unlock distance-weighted moving windows and multi-scale landscape gradients alongside broader landscape metric coverage.
 
 ### Broad Pointers for v0.5
+- **Patch-labeling resources:** Allow callers to adjust the fixed 1,000,000-patch limit. Investigate robust resource checks and solutions for patch metadata and the flood-fill queue, including configurable limits, failure behavior, memory costs, and full-scale frontier validation.
+- **High-cardinality Shannon:** Investigate and test resource checks and solutions for large numbers of simultaneously active classes; inactive classes are already removed.
 1. **Map-Unit Windows & Metric Areas**
    - Add map-unit support for `Square` and `Circle`, including conversion using raster geotransforms and non-square pixel sizes.
    - Add map/map-area output units for patch-size metrics and verify pixel-to-map area conversion.

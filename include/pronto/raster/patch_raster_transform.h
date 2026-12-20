@@ -19,12 +19,14 @@
 #include <pronto/raster/optional.h>
 #include <pronto/raster/io.h>
 
-#include <deque>
+#include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <stdexcept>
 #include <type_traits>  //is_same 
+#include <utility>
 #include <vector>
 
 
@@ -39,6 +41,47 @@ namespace pronto {
     
     using queen_contiguity = std::integral_constant<contiguity,contiguity::queen>;
     using rook_contiguity = std::integral_constant<contiguity, contiguity::rook>;
+
+    inline constexpr std::size_t max_patch_count = 1'000'000;
+    inline constexpr std::size_t max_patch_queue_size = 1'000'000;
+
+    namespace detail {
+      inline void validate_patch_queue_capacity(
+        std::size_t size, std::size_t limit, bool& limit_exceeded)
+      {
+        if (limit_exceeded || size >= limit) {
+          limit_exceeded = true;
+          throw std::length_error(
+            "patch labeling supports at most 1,000,000 queued flood-fill cells; "
+            "reduce source_bounds or use a smaller source domain");
+        }
+      }
+
+      class patch_labeling_queue
+      {
+      public:
+        using coordinate = std::pair<int, int>;
+
+        explicit patch_labeling_queue(bool& limit_exceeded,
+          std::size_t limit = max_patch_queue_size)
+          : m_limit_exceeded(limit_exceeded), m_limit(limit) {}
+
+        void push_back(const coordinate& cell)
+        {
+          validate_patch_queue_capacity(m_cells.size(), m_limit, m_limit_exceeded);
+          m_cells.push_back(cell);
+        }
+
+        bool empty() const { return m_cells.empty(); }
+        coordinate front() const { return m_cells.front(); }
+        void pop_front() { m_cells.pop_front(); }
+
+      private:
+        std::deque<coordinate> m_cells;
+        bool& m_limit_exceeded;
+        std::size_t m_limit;
+      };
+    }
     
     struct patch_info
     {
@@ -105,6 +148,7 @@ namespace pronto {
         , m_cols(raster.cols())
         , m_first_row(0)
         , m_first_col(0)
+        , m_patch_queue_limit_exceeded(std::make_shared<bool>(false))
         , m_index_raster_initialized(false)
         , m_patch_raster_initialized(false)
       {
@@ -146,6 +190,7 @@ namespace pronto {
         out.m_raster = m_raster;
         out.m_index = m_index;
         out.m_patch_info = m_patch_info;
+        out.m_patch_queue_limit_exceeded = m_patch_queue_limit_exceeded;
         assert(m_index_raster_initialized);
         out.m_index_raster_initialized = m_index_raster_initialized;
         out.m_patch_raster_initialized = m_patch_raster_initialized;
@@ -186,11 +231,13 @@ namespace pronto {
       }
       void initialize() const
       {
+        detail::validate_patch_queue_capacity(
+          0, max_patch_queue_size, *m_patch_queue_limit_exceeded);
         if (m_patch_raster_initialized) return;
 
         m_patch_raster_initialized = true;
         int nodata = -1;
-        std::deque<coordinate> cell_stack;
+        detail::patch_labeling_queue cell_stack(*m_patch_queue_limit_exceeded);
 
         static const coordinate N(-1, 0);
         static const coordinate S(1, 0);
@@ -213,6 +260,12 @@ namespace pronto {
               if (!recursive_is_initialized(source_value)) {
                 index_begin[index_coord] = -2;
                 continue;
+              }
+              if (m_patch_info->size() >= max_patch_count) {
+                m_patch_raster_initialized = false;
+                throw std::length_error(
+                  "patch labeling supports at most 1,000,000 patches; "
+                  "reduce source_bounds or use a smaller source domain");
               }
               int this_val = static_cast<int>(recursive_get_value(source_value));
               int this_area = 1;
@@ -295,6 +348,7 @@ namespace pronto {
 
       // must be declared before m_patch_info_raster
       mutable std::shared_ptr< std::vector<patch_info> > m_patch_info; 
+      std::shared_ptr<bool> m_patch_queue_limit_exceeded;
       mutable bool m_index_raster_initialized;
       mutable bool m_patch_raster_initialized;
       mutable patch_info_raster m_patch_info_raster;

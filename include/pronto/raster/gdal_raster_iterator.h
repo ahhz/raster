@@ -37,6 +37,7 @@ namespace pronto
 
       gdal_raster_iterator()
         : m_block()
+        , m_begin_of_stretch(block_iterator_type())
         , m_end_of_stretch(block_iterator_type()) 
         , m_block_iterator(block_iterator_type())            
         , m_view(nullptr)
@@ -60,7 +61,7 @@ namespace pronto
         }
       }
       void decrement() {
-        if (m_end_of_stretch - m_block_iterator < m_view->get_block_cols()) {
+        if (m_block_iterator != m_begin_of_stretch) {
           m_block_iterator--;
         }
         else {
@@ -174,15 +175,19 @@ namespace pronto
 
           m_block_iterator = m_block.begin() + index_in_block;
           
+          int first_col_in_block = major_col * block_cols;
+          int begin_col = std::max<int>(first_col_in_block, m_view->get_first_col());
           int first_col_of_next_block = (major_col + 1) * block_cols;
           int end_col_in_dataset = m_view->get_first_col() + m_view->cols();
           int end_col = std::min<int>(first_col_of_next_block, end_col_in_dataset);
-         
+
+          m_begin_of_stretch = m_block_iterator - (gdaldata_col - begin_col);
           m_end_of_stretch = m_block_iterator + (end_col - gdaldata_col);
         }
       }
       const view_type* m_view;
       block_type m_block;
+      block_iterator_type m_begin_of_stretch;
       block_iterator_type m_end_of_stretch;
       block_iterator_type m_block_iterator;
     };

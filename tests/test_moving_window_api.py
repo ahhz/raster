@@ -274,6 +274,30 @@ def test_area_mn_and_area_am():
     assert np.isclose(area_am[1, 1], 41 / 9)
 
 
+@pytest.mark.parametrize(
+    ("input_kind", "window", "metric"),
+    [("array", pr.Square(1), "area_mn"), ("file", pr.Circle(1), "area_am")],
+)
+def test_patch_count_limit_raises_for_array_and_file(
+    tmp_path, monkeypatch, input_kind, window, metric
+):
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    for variable in ("TEMP", "TMP", "TMPDIR"):
+        monkeypatch.setenv(variable, str(scratch))
+    rows = np.arange(1001, dtype=np.int32)[:, None]
+    cols = np.arange(1000, dtype=np.int32)[None, :]
+    values = (rows + cols) % 2
+    source = values
+    if input_kind == "file":
+        source = tmp_path / "fragmented.tif"
+        _write_unreferenced_tiff(source, values)
+
+    with pytest.raises(ValueError, match=r"1,000,000 patches.*source_bounds"):
+        pr.moving_window(source, window, metric)
+    assert not list(scratch.iterdir())
+
+
 def test_mean_patch_connectivity_changes_patch_sizes():
     values = np.array([[1, 2, 1], [2, 1, 2], [1, 2, 1]])
     rook = pr.moving_window(
