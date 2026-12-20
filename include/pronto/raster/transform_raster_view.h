@@ -20,6 +20,14 @@
 namespace pronto {
   namespace raster {
 
+    namespace detail {
+      template<class I>
+      concept decrementable_iterator = requires(I& iter) { --iter; };
+
+      template<class I, class Difference>
+      concept advanceable_iterator = requires(I& iter, Difference offset) { iter += offset; };
+    }
+
     // Now casting all inputs to the function to their value_type
     // this means that the proxy references will be cast, and therefore
     // all iterators are non-mutable.
@@ -66,13 +74,13 @@ namespace pronto {
       }
  
       void decrement() 
-        requires ((requires(I& iter) { --iter; }) && ...)
+        requires (detail::decrementable_iterator<I> && ...)
       {
         std::apply([](auto& ...iter) { (..., --iter); }, m_iters);
       }
 
       void advance(difference_type n)
-        requires ((requires(I& iter, difference_type offset) { iter += offset; }) && ...)
+        requires (detail::advanceable_iterator<I, difference_type> && ...)
       {
         std::apply([n](auto& ...iter) { (..., (iter += n) ); }, m_iters);
       }

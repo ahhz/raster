@@ -76,6 +76,7 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 - [x] **Validate file bounds and window sizes.** Pixel and file bounds now require four finite, ordered values. `Square.width` must be a positive odd integer, `Circle.radius` must be finite and positive, and native window-cell counts are checked before conversion or iteration.
 - [x] **Bound Shannon histogram state.** [The Shannon counter](./include/pronto/raster/indicator/shannon_diversity.h) now uses an unordered map and active-contribution reference counts to erase inactive classes, including weighted contributions. Native regression tests cover high-cardinality and weighted updates.
 - [ ] **Validate patch-labeling resource limits.** Whole-source labeling is intentional. A source-size guard now rejects more than `INT_MAX` cells to protect 32-bit patch indices, and patch perimeter counts use 64-bit integers. Still measure fragmented and large-patch memory use and establish a practical resource limit and failure behavior.
+- [ ] **Investigate GDAL iterator decrement across rows.** On a 3 × 2 temporary raster, advancing a transformed iterator by two cells and decrementing it reported a distance of 255 from the beginning instead of 1 in a local Windows test. Check [`gdal_raster_iterator::decrement()`](./include/pronto/raster/gdal_raster_iterator.h), block padding, affected call paths, and release impact; add a regression when fixing it.
 
 ### 4. Validation, Testing & Launch
 - [x] **Python Binding Integration Tests (`pytest`)**
@@ -85,8 +86,8 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 - [ ] **Expand wheel and bounds coverage**
   - [x] Replace the `rasterio`-dependent circular file fixtures with a dependency-free GeoTIFF fixture so both cases run in wheel CI.
   - Extend asymmetric source/target bounds and `target_bounds="valid"` coverage beyond the existing array and georeferenced GeoTIFF cases.
-  - [ ] Test each built `cp312-abi3` wheel on CPython 3.13 and 3.14 and check streamed file-backed memory use. Windows passed both interpreter tests in [CI](https://github.com/ahhz/raster/actions/runs/50550009443); Linux and macOS must be rerun.
-  - [x] Add focused native C++ indicator regression tests to the wheel workflow. Windows passed; Linux and macOS failed to compile the native tests before wheel building. Portability fixes require a new CI run.
+  - [ ] Test each built `cp312-abi3` wheel on CPython 3.13 and 3.14 and check streamed file-backed memory use. Windows and macOS passed both interpreter tests in [CI](https://github.com/ahhz/raster/actions/runs/50600994239); Linux must be rerun.
+  - [x] Add focused native C++ indicator regression tests to the wheel workflow. Windows and macOS passed; Linux failed before wheel building on GCC's handling of nested `requires` folds. A portability fix requires a new CI run.
 - [x] **GeoTIFF Output Verification (single metric)**
   - Test file-backed GeoTIFF input/output, dimensions, geotransform/projection preservation, band description, and NoData metadata/round-tripping.
   - Multi-metric/multiband output is not required for v0.4.
@@ -113,11 +114,44 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 2. **Validate out-of-core file output**
    - Check memory use on representative large rasters and patch metrics.
 3. **Strengthen wheel validation**
-   - Dependency-free GeoTIFF fixtures now include the previously skipped file-backed cases; rerun Linux and macOS native C++ and Python 3.13/3.14 wheel tests after the portability fixes.
+   - Dependency-free GeoTIFF fixtures now include the previously skipped file-backed cases; rerun Linux native C++ and Python 3.13/3.14 wheel tests after the portability fix.
 4. **Prepare the release**
    - Verify the 0.4.0 distribution artifacts and defer publication until release readiness and timing are agreed.
 
 ---
+## Release 0.4.1 — Minor refactoring
+**Goal:** Simplify the existing code and repository layout without changing the 0.4 Python API, metric definitions, or incremental window algorithms. Triage correctness issues as they are found; fix any release blockers before publication rather than waiting for 0.4.1.
+
+- [ ] **Review the C++ public surface and repository layout**
+  - Inventory the C++ headers, examples, and documentation against the 0.3 release and current supported API before moving or removing anything. Preserve public include paths or provide a deliberate migration path.
+  - Review [`reinterpret_raster_view.h`](./include/pronto/raster/reinterpret_raster_view.h), which includes the removed `index_sequence.h`; determine whether to restore, update, or retire it rather than assuming it is unused. Preserve the incomplete buffered raster initiative for 0.4.2 below.
+  - Update older documentation and examples that still refer to removed `any_raster` / `any_blind_raster` APIs; decide and document the intended replacement or compatibility policy.
+  - Consider separate C++ and Python test directories while retaining a clear location for cross-language integration tests. Update CMake, wheel CI, documentation, and test discovery together if files move.
+- [ ] **Make large binding files easier to maintain**
+  - Review [`_pronto_core.cpp`](./src/pronto_raster/_pronto_core.cpp): metric/shape/connectivity dispatch repeats window and count construction, and metadata, bounds, buffers, I/O, and nanobind entry points share one file. Extract cohesive helpers only where this reduces duplication without multiplying template instantiations or obscuring the existing window views.
+  - Review [`__init__.py`](./src/pronto_raster/__init__.py) for separable configuration, bounds, and output handling. Array and file paths currently resolve bounds and output metadata differently; identify shared rules and retain their existing observable behavior.
+  - Check whether the apparently unreferenced `read_buffer_values` helper in the native binding is needed before removing it. Preserve zero-copy array wrapping, streaming file output, source/target bounds, NoData handling, and GIL release during any refactor.
+- [ ] **Review iterator contracts and earlier workarounds**
+  - Investigate [`pair_raster_view.h`](./include/pronto/raster/pair_raster_view.h) and [`weighted_raster_view.h`](./include/pronto/raster/weighted_raster_view.h): their `distance_to` methods return `bool`, which cannot represent general iterator distances. Determine affected call paths and prioritize any correctness fix accordingly.
+  - Check single-pass and iterator-category declarations in [`transform_raster_view.h`](./include/pronto/raster/transform_raster_view.h) and [`iterator_facade.h`](./include/pronto/raster/iterator_facade.h), including the differing `is_single_pass` and `single_pass_iterator` names. Test input-only and random-access views and their distance, increment, and range-concept behavior across compilers.
+  - Audit platform and compatibility workarounds, including the Windows editable-build DLL search in [`__init__.py`](./src/pronto_raster/__init__.py) and legacy `out_path` behavior. Keep necessary compatibility behavior unless a change is explicitly agreed.
+- [ ] **Apply C++20 selectively**
+  - The build already requires C++20; modernize older idioms only where it improves clarity, safety, or measured performance. Avoid broad rewrites and preserve existing raster concepts, public interfaces, and window complexity.
+- [ ] **Validate refactoring**
+  - Compile representative public headers independently, build and run the full C++ suite as resources permit, and retain the focused native tests in wheel CI. The current wheel workflow runs the indicator target, not the entire native suite.
+  - Run Python integration and installed-wheel tests on supported platforms, including GeoTIFF, NumPy/xarray, bounds, NoData, and strict/partial edges. Check existing performance and memory characteristics for representative file-backed and patch workloads.
+
+## Release 0.4.2 — Buffered Lazy Raster Views
+**Goal:** Investigate and develop the incomplete [`buffered_raster_view.h`](./include/pronto/raster/buffered_raster_view.h) initiative. Pronto raster maps evaluate values lazily as they are iterated; buffering computed blocks may avoid repeated evaluation. Test the hypothesis that these buffers can participate in GDAL's LRU-managed block cache and improve performance.
+
+- [ ] **Establish the design**
+  - Review the prototype, including its dependency on the removed `complex_numbers.h`, against the current raster concepts and GDAL block iterators.
+  - Determine how computed blocks could safely participate in GDAL's cache, including ownership, locking, eviction, and recomputation. Verify GDAL's actual cache and memory-limit behavior before committing to an approach.
+  - Define when buffering is useful and how it is selected; preserve unbuffered lazy iteration, existing window algorithms, and bounded, out-of-core memory use. Do not materialize full rasters.
+  - Define semantics for changing inputs, view and iterator lifetimes, NoData, errors, and concurrent access so cached results cannot silently become stale or invalid.
+- [ ] **Implement and verify the chosen approach**
+  - Exercise cache hits, eviction and recomputation, partial blocks, subrasters, and repeated or interleaved iteration; compare results with the unbuffered views.
+  - Benchmark single-pass and repeated-access workloads, including moving windows, across cache sizes. Measure runtime, recomputation, I/O, and peak memory, and document cases where buffering helps or adds overhead.
 
 ## Release 0.5 — Multi-Scale Analysis, Distance-Weighted Kernels & Expanded Metrics
 **Goal:** Unlock distance-weighted moving windows and multi-scale landscape gradients alongside broader landscape metric coverage.

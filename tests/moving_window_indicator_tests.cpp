@@ -42,6 +42,8 @@ bool test_moving_window()
   static_assert(pr::RasterConcept<decltype(w1)>);
   static_assert(std::ranges::input_range<decltype(w1)>);
   static_assert(!std::sized_sentinel_for<decltype(w1.begin()), decltype(w1.begin())>);
+  static_assert(!pr::impls_decrement<decltype(w1.begin())>);
+  static_assert(!pr::impls_advance<decltype(w1.begin())>);
 
   auto w2 = pr::moving_window_indicator(a, pr::square(1.5), pr::mean_generator<double>{});
   static_assert(pr::RasterConcept<decltype(w2)>);
@@ -70,10 +72,18 @@ bool test_moving_window()
   static_assert(pr::RasterConcept<decltype(w4)>);
   static_assert(std::ranges::input_range<decltype(w4)>);
   static_assert(!std::sized_sentinel_for<decltype(w4.begin()), decltype(w4.begin())>);
+  static_assert(!pr::impls_decrement<decltype(w4.begin())>);
+  static_assert(!pr::impls_advance<decltype(w4.begin())>);
 
   auto transformed = pr::transform([](int value) { return value; }, a);
   static_assert(std::ranges::random_access_range<decltype(transformed)>);
+  static_assert(pr::impls_decrement<decltype(transformed.begin())>);
+  static_assert(pr::impls_advance<decltype(transformed.begin())>);
   if (transformed.end() - transformed.begin() != rows * cols) return false;
+  auto iter = transformed.begin();
+  iter += 1;
+  --iter;
+  EXPECT_EQ(iter - transformed.begin(), 0);
 
   return true;
 
