@@ -41,14 +41,17 @@ bool test_moving_window()
   auto w1 = pr::moving_window_indicator(a, pr::circle(1.5), pr::mean_generator<double>{});
   static_assert(pr::RasterConcept<decltype(w1)>);
   static_assert(std::ranges::input_range<decltype(w1)>);
+  static_assert(!std::sized_sentinel_for<decltype(w1.begin()), decltype(w1.begin())>);
 
   auto w2 = pr::moving_window_indicator(a, pr::square(1.5), pr::mean_generator<double>{});
   static_assert(pr::RasterConcept<decltype(w2)>);
   static_assert(std::ranges::input_range<decltype(w2)>);
+  static_assert(!std::sized_sentinel_for<decltype(w2.begin()), decltype(w2.begin())>);
 
   auto w3 = pr::moving_window_indicator(a, pr::edge_circle(1.5), pr::edge_density_generator<int>{});
   static_assert(pr::RasterConcept<decltype(w3)>);
   static_assert(std::ranges::input_range<decltype(w3)>);
+  static_assert(!std::sized_sentinel_for<decltype(w3.begin()), decltype(w3.begin())>);
   static_assert(std::input_iterator<decltype(std::get<0>(w3.m_rasters).begin())>);
 
   auto w4 = pr::moving_window_indicator(a, pr::edge_square(1.5), pr::edge_density_generator<int>{});
@@ -66,6 +69,11 @@ bool test_moving_window()
 
   static_assert(pr::RasterConcept<decltype(w4)>);
   static_assert(std::ranges::input_range<decltype(w4)>);
+  static_assert(!std::sized_sentinel_for<decltype(w4.begin()), decltype(w4.begin())>);
+
+  auto transformed = pr::transform([](int value) { return value; }, a);
+  static_assert(std::ranges::random_access_range<decltype(transformed)>);
+  if (transformed.end() - transformed.begin() != rows * cols) return false;
 
   return true;
 

@@ -66,11 +66,13 @@ namespace pronto {
       }
  
       void decrement() 
+        requires ((requires(I& iter) { --iter; }) && ...)
       {
         std::apply([](auto& ...iter) { (..., --iter); }, m_iters);
       }
 
       void advance(difference_type n)
+        requires ((requires(I& iter, difference_type offset) { iter += offset; }) && ...)
       {
         std::apply([n](auto& ...iter) { (..., (iter += n) ); }, m_iters);
       }
@@ -81,8 +83,11 @@ namespace pronto {
       }
 
       difference_type distance_to(const transform_raster_iterator& b) const
+        requires (N > 0 && requires(const std::tuple<I...>& iters) {
+          std::get<0>(iters) - std::get<0>(iters);
+        })
       {
-       return N > 0 ? std::get<0>(b.m_iters) - std::get<0>(m_iters) : 0;
+       return std::get<0>(b.m_iters) - std::get<0>(m_iters);
       }
 
       const View* m_view;

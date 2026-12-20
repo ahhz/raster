@@ -47,9 +47,9 @@ namespace pronto {
 
       using coordinate_type = coordinate;
       using index_type = int;
-      using indicator_functions = indicator_functions<indicator,
+      using indicator_functions = pronto::raster::indicator_functions<indicator,
         typename traits<Raster>::value_type>;
-      using rectangle_window_view = rectangle_window_view<Raster, IndicatorGenerator>;
+      using rectangle_window_view = pronto::raster::rectangle_window_view<Raster, IndicatorGenerator>;
 
     public:
       using value_type = indicator;

@@ -85,8 +85,8 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 - [ ] **Expand wheel and bounds coverage**
   - [x] Replace the `rasterio`-dependent circular file fixtures with a dependency-free GeoTIFF fixture so both cases run in wheel CI.
   - Extend asymmetric source/target bounds and `target_bounds="valid"` coverage beyond the existing array and georeferenced GeoTIFF cases.
-  - [ ] Test each built `cp312-abi3` wheel on CPython 3.13 and 3.14 and check streamed file-backed memory use; the new interpreter steps await a CI run.
-  - [x] Add focused native C++ indicator regression tests to the wheel workflow; the local Windows target passes, and the first CI run is pending.
+  - [ ] Test each built `cp312-abi3` wheel on CPython 3.13 and 3.14 and check streamed file-backed memory use. Windows passed both interpreter tests in [CI](https://github.com/ahhz/raster/actions/runs/50550009443); Linux and macOS must be rerun.
+  - [x] Add focused native C++ indicator regression tests to the wheel workflow. Windows passed; Linux and macOS failed to compile the native tests before wheel building. Portability fixes require a new CI run.
 - [x] **GeoTIFF Output Verification (single metric)**
   - Test file-backed GeoTIFF input/output, dimensions, geotransform/projection preservation, band description, and NoData metadata/round-tripping.
   - Multi-metric/multiband output is not required for v0.4.
@@ -113,7 +113,7 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 2. **Validate out-of-core file output**
    - Check memory use on representative large rasters and patch metrics.
 3. **Strengthen wheel validation**
-   - Dependency-free GeoTIFF fixtures now include the previously skipped file-backed cases; verify the new Python 3.13/3.14 and native C++ CI steps on the next run.
+   - Dependency-free GeoTIFF fixtures now include the previously skipped file-backed cases; rerun Linux and macOS native C++ and Python 3.13/3.14 wheel tests after the portability fixes.
 4. **Prepare the release**
    - Verify the 0.4.0 distribution artifacts and defer publication until release readiness and timing are agreed.
 

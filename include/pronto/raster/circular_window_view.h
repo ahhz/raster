@@ -39,7 +39,7 @@ namespace pronto {
       using sub_padded_view = typename traits<padded_view>::sub_raster;
       using sub_padded_iterator = typename traits<sub_padded_view>::iterator;
 
-      using indicator_functions = indicator_functions<indicator,
+      using indicator_functions = pronto::raster::indicator_functions<indicator,
         typename traits<sub_padded_view>::value_type>;
 
     public:
