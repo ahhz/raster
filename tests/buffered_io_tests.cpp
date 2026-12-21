@@ -13,49 +13,55 @@ TEST(RasterTest, BufferedIODefaultsAndVariants) {
   using writable = pr::buffered_raster_view<int, pr::access::read_write>;
   using readonly = pr::buffered_raster_view<int, pr::access::read_only,
     pr::iteration_type::single_pass>;
+  static_assert(std::copy_constructible<readonly>);
+  static_assert(std::ranges::view<readonly>);
   static_assert(!std::constructible_from<writable, readonly>);
-  auto raster = pr::create_temp<int>(5, 3);
-  static_assert(std::same_as<decltype(raster), writable>);
+  static_assert(std::same_as<decltype(pr::create_temp<int>(5, 3)), writable>);
   static_assert(std::same_as<decltype(pr::create_temp_uncasted<int>(5, 3)), writable>);
-  raster.set_nodata_value(true, -99);
-  { *raster.begin() = 42; }
-  ASSERT_EQ(raster.flush(), CE_None);
-  ASSERT_EQ(raster.get_band()->GetDataset()->FlushCache(), CE_None);
-
-  auto view = pr::make_gdalrasterdata_view<int, pr::iteration_type::single_pass,
-    pr::access::read_only>(raster.get_band());
-  static_assert(std::same_as<decltype(view), readonly>);
-  EXPECT_EQ(view.get_band().get(), raster.get_band().get());
-  EXPECT_EQ(*view.begin(), 42);
-  EXPECT_EQ(view.get_nodata_value(), std::optional<int>{-99});
-  auto wrapped = pr::buffered_raster_view{view, pr::single_pass};
-  EXPECT_EQ(wrapped.get_band().get(), view.get_band().get());
-  auto readonly_region = pr::buffer_raster<int>(raster.sub_raster(1, 1, 3, 2));
-  EXPECT_EQ(readonly_region.get_band().get(), raster.get_band().get());
-  EXPECT_EQ(readonly_region.get_first_row(), 1);
-  EXPECT_EQ(readonly_region.get_first_col(), 1);
-  auto assigned = pr::create_temp<int>(5, 3);
-  pr::assign_blocked(assigned, view);
-  EXPECT_EQ(static_cast<int>(*assigned.begin()), 42);
-
-  auto variant = pr::open_variant_typed<int, pr::iteration_type::single_pass,
-    pr::access::read_only>(raster.get_band());
   using nodata = pr::nodata_transformed_view<readonly>;
-  ASSERT_TRUE(std::holds_alternative<nodata>(variant));
-  EXPECT_EQ(*std::get<nodata>(variant).begin(), std::optional<int>{42});
+  const auto path = pr::detail::get_temp_tiff_path();
+  {
+    auto raster = pr::create<int>(path, 5, 3);
+    raster.set_nodata_value(true, -99);
+    { *raster.begin() = 42; }
+    ASSERT_EQ(raster.flush(), CE_None);
+    ASSERT_EQ(raster.get_band()->GetDataset()->FlushCache(), CE_None);
 
-  const auto path = fs::path(raster.get_band()->GetDataset()->GetDescription());
-  auto opened = pr::open<int, pr::iteration_type::single_pass, pr::access::read_only>(path);
-  static_assert(std::same_as<decltype(opened), readonly>);
-  EXPECT_EQ(*opened.begin(), 42);
-  auto typed = pr::open_variant_typed<int, pr::iteration_type::single_pass,
-    pr::access::read_only>(path);
-  static_assert(std::same_as<decltype(typed), readonly>);
-  EXPECT_EQ(*typed.begin(), 42);
-  auto opened_variant = pr::open_variant<pr::iteration_type::single_pass,
-    pr::access::read_only>(path);
-  ASSERT_TRUE(std::holds_alternative<nodata>(opened_variant));
-  EXPECT_EQ(*std::get<nodata>(opened_variant).begin(), std::optional<int>{42});
+    auto view = pr::make_gdalrasterdata_view<int, pr::iteration_type::single_pass,
+      pr::access::read_only>(raster.get_band());
+    static_assert(std::same_as<decltype(view), readonly>);
+    EXPECT_EQ(view.get_band().get(), raster.get_band().get());
+    EXPECT_EQ(*view.begin(), 42);
+    EXPECT_EQ(view.get_nodata_value(), std::optional<int>{-99});
+    auto wrapped = pr::buffered_raster_view{view, pr::single_pass};
+    EXPECT_EQ(wrapped.get_band().get(), view.get_band().get());
+    auto readonly_region = pr::buffer_raster<int>(raster.sub_raster(1, 1, 3, 2));
+    EXPECT_EQ(readonly_region.get_band().get(), raster.get_band().get());
+    EXPECT_EQ(readonly_region.get_first_row(), 1);
+    EXPECT_EQ(readonly_region.get_first_col(), 1);
+    auto assigned = pr::create_temp<int>(5, 3);
+    pr::assign_blocked(assigned, view);
+    EXPECT_EQ(static_cast<int>(*assigned.begin()), 42);
+
+    auto variant = pr::open_variant_typed<int, pr::iteration_type::single_pass,
+      pr::access::read_only>(raster.get_band());
+    ASSERT_TRUE(std::holds_alternative<nodata>(variant));
+    EXPECT_EQ(*std::get<nodata>(variant).begin(), std::optional<int>{42});
+  }
+  {
+    auto opened = pr::open<int, pr::iteration_type::single_pass, pr::access::read_only>(path);
+    static_assert(std::same_as<decltype(opened), readonly>);
+    EXPECT_EQ(*opened.begin(), 42);
+    auto typed = pr::open_variant_typed<int, pr::iteration_type::single_pass,
+      pr::access::read_only>(path);
+    static_assert(std::same_as<decltype(typed), readonly>);
+    EXPECT_EQ(*typed.begin(), 42);
+    auto opened_variant = pr::open_variant<pr::iteration_type::single_pass,
+      pr::access::read_only>(path);
+    ASSERT_TRUE(std::holds_alternative<nodata>(opened_variant));
+    EXPECT_EQ(*std::get<nodata>(opened_variant).begin(), std::optional<int>{42});
+  }
+  EXPECT_TRUE(fs::remove(path));
 }
 
 TEST(RasterTest, BufferedIOConversionAndExplicitCasting) {

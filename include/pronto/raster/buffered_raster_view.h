@@ -313,7 +313,8 @@ namespace pronto {
       buffered_raster_view() = default;
 
       template<class Raster>
-        requires (AccessType == access::read_only && detail::buffered_source<Raster, T>)
+        requires (AccessType == access::read_only &&
+          !std::same_as<Raster, buffered_raster_view> && detail::buffered_source<Raster, T>)
       explicit buffered_raster_view(Raster raster,
         std::integral_constant<access, AccessType> = {},
         std::integral_constant<iteration_type, IterationType> = {})
@@ -339,7 +340,8 @@ namespace pronto {
       {}
 
       template<class Raster>
-        requires (AccessType == access::read_only && detail::buffered_source<Raster, T>)
+        requires (AccessType == access::read_only &&
+          !std::same_as<Raster, buffered_raster_view> && detail::buffered_source<Raster, T>)
       explicit buffered_raster_view(Raster raster,
         std::integral_constant<iteration_type, IterationType>)
         : buffered_raster_view(std::move(raster))

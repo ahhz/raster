@@ -391,25 +391,29 @@ TEST(RasterTest, BufferedGdalConversionPreservesUnflushedWrites) {
 }
 
 TEST(RasterTest, BufferedGdalConversionUsesExistingCastSemantics) {
-  auto file = pr::create_temp<float>(260, 260);
-  float values[]{1.8f, -1.8f};
-  ASSERT_EQ(file.get_band()->RasterIO(GF_Write, 0, 0, 2, 1, values, 2, 1,
-    GDT_Float32, 0, 0, nullptr), CE_None);
-  ASSERT_EQ(file.get_band()->GetDataset()->FlushCache(), CE_None);
-  auto dataset = std::shared_ptr<GDALDataset>(
-    static_cast<GDALDataset*>(GDALOpen(
-      file.get_band()->GetDataset()->GetDescription(), GA_ReadOnly)), GDALClose);
-  ASSERT_NE(dataset, nullptr);
-  auto band = std::shared_ptr<GDALRasterBand>(dataset, dataset->GetRasterBand(1));
-  using source_type = pr::gdal_raster_view<int, pr::iteration_type::single_pass,
-    pr::access::read_only>;
-  auto buffered = pr::buffered_raster_view{source_type(band), pr::single_pass};
-  auto it = buffered.begin();
-  EXPECT_EQ(*it++, 1);
-  EXPECT_EQ(*it, -1);
-  auto* native_block = band->TryGetLockedBlockRef(0, 0);
-  EXPECT_EQ(native_block, nullptr);
-  if (native_block) native_block->DropLock();
+  const auto path = pr::detail::get_temp_tiff_path();
+  {
+    auto file = pr::create<float>(path, 260, 260);
+    float values[]{1.8f, -1.8f};
+    ASSERT_EQ(file.get_band()->RasterIO(GF_Write, 0, 0, 2, 1, values, 2, 1,
+      GDT_Float32, 0, 0, nullptr), CE_None);
+  }
+  {
+    auto dataset = std::shared_ptr<GDALDataset>(
+      static_cast<GDALDataset*>(GDALOpen(path.string().c_str(), GA_ReadOnly)), GDALClose);
+    ASSERT_NE(dataset, nullptr);
+    auto band = std::shared_ptr<GDALRasterBand>(dataset, dataset->GetRasterBand(1));
+    using source_type = pr::gdal_raster_view<int, pr::iteration_type::single_pass,
+      pr::access::read_only>;
+    auto buffered = pr::buffered_raster_view{source_type(band), pr::single_pass};
+    auto it = buffered.begin();
+    EXPECT_EQ(*it++, 1);
+    EXPECT_EQ(*it, -1);
+    auto* native_block = band->TryGetLockedBlockRef(0, 0);
+    EXPECT_EQ(native_block, nullptr);
+    if (native_block) native_block->DropLock();
+  }
+  EXPECT_TRUE(std::filesystem::remove(path));
 }
 
 TEST(RasterTest, BufferedGdalConversionSupportsNativeNumericTypes) {
@@ -543,49 +547,54 @@ TEST(RasterTest, WritableBufferedRasterHandlesGdalSources) {
   static_assert(std::ranges::output_range<writable_view, int>);
   static_assert(!std::ranges::output_range<pr::buffered_raster_view<int>, int>);
 
-  auto source = pr::create_temp_uncasted<int>(260, 260);
+  const auto path = pr::detail::get_temp_tiff_path();
   std::vector<int> values(260 * 260);
   for (int i = 0; i < static_cast<int>(values.size()); ++i) values[i] = i;
-  ASSERT_EQ(source.get_band()->RasterIO(GF_Write, 0, 0, 260, 260, values.data(),
-    260, 260, GDT_Int32, 0, 0, nullptr), CE_None);
-  auto buffered = pr::buffer_raster<int, pr::access::read_write>(
-    source.sub_raster(1, 1, 258, 258));
-  EXPECT_EQ(buffered.get_band().get(), source.get_band().get());
   {
-    auto cell = buffered.sub_raster(0, 0, 1, 1);
-    *cell.begin() = 42;
-    auto nested = buffered.sub_raster(127, 127, 1, 1);
-    *nested.begin() = 73;
-    auto edge = buffered.sub_raster(257, 257, 1, 1);
-    *edge.begin() = 91;
-  }
-  pr::uncasted_gdal_raster_view<int, pr::iteration_type::single_pass,
-    pr::access::read_write> single_pass(source.get_band());
-  auto another = pr::buffer_raster<int, pr::access::read_write>(single_pass);
-  {
-    auto cell = another.sub_raster(2, 3, 1, 1);
-    *cell.begin() = 34;
-  }
-  ASSERT_EQ(buffered.flush(), CE_None);
-  ASSERT_EQ(source.get_band()->GetDataset()->FlushCache(), CE_None);
-  auto reopened = std::shared_ptr<GDALDataset>(
-    static_cast<GDALDataset*>(GDALOpen(source.get_band()->GetDataset()->GetDescription(),
-      GA_ReadOnly)), GDALClose);
-  ASSERT_NE(reopened, nullptr);
-  ASSERT_EQ(reopened->GetRasterBand(1)->RasterIO(GF_Read, 0, 0, 260, 260, values.data(),
-    260, 260, GDT_Int32, 0, 0, nullptr), CE_None);
-  EXPECT_EQ(values[261], 42);
-  EXPECT_EQ(values[128 * 260 + 128], 73);
-  EXPECT_EQ(values[258 * 260 + 258], 91);
-  EXPECT_EQ(values[2 * 260 + 3], 34);
-  EXPECT_EQ(values[0], 0);
-  EXPECT_EQ(values[259 * 260 + 259], 259 * 260 + 259);
+    auto source = pr::create<int>(path, 260, 260);
+    ASSERT_EQ(source.get_band()->RasterIO(GF_Write, 0, 0, 260, 260, values.data(),
+      260, 260, GDT_Int32, 0, 0, nullptr), CE_None);
+    auto buffered = pr::buffer_raster<int, pr::access::read_write>(
+      source.sub_raster(1, 1, 258, 258));
+    EXPECT_EQ(buffered.get_band().get(), source.get_band().get());
+    {
+      auto cell = buffered.sub_raster(0, 0, 1, 1);
+      *cell.begin() = 42;
+      auto nested = buffered.sub_raster(127, 127, 1, 1);
+      *nested.begin() = 73;
+      auto edge = buffered.sub_raster(257, 257, 1, 1);
+      *edge.begin() = 91;
+    }
+    pr::uncasted_gdal_raster_view<int, pr::iteration_type::single_pass,
+      pr::access::read_write> single_pass(source.get_band());
+    auto another = pr::buffer_raster<int, pr::access::read_write>(single_pass);
+    {
+      auto cell = another.sub_raster(2, 3, 1, 1);
+      *cell.begin() = 34;
+    }
+    ASSERT_EQ(buffered.flush(), CE_None);
 
-  pr::uncasted_gdal_raster_view<std::uint32_t> wrong_type(source.get_band());
-  EXPECT_THROW((pr::buffer_raster<std::uint32_t, pr::access::read_write>(wrong_type)),
-    std::invalid_argument);
-  EXPECT_THROW((pr::buffered_raster_view{wrong_type, pr::read_write, pr::single_pass}),
-    std::invalid_argument);
+    pr::uncasted_gdal_raster_view<std::uint32_t> wrong_type(source.get_band());
+    EXPECT_THROW((pr::buffer_raster<std::uint32_t, pr::access::read_write>(wrong_type)),
+      std::invalid_argument);
+    EXPECT_THROW((pr::buffered_raster_view{wrong_type, pr::read_write, pr::single_pass}),
+      std::invalid_argument);
+  }
+  {
+    auto reopened = std::shared_ptr<GDALDataset>(
+      static_cast<GDALDataset*>(GDALOpen(path.string().c_str(), GA_ReadOnly)), GDALClose);
+    ASSERT_NE(reopened, nullptr);
+    ASSERT_EQ(reopened->GetRasterBand(1)->RasterIO(GF_Read, 0, 0, 260, 260, values.data(),
+      260, 260, GDT_Int32, 0, 0, nullptr), CE_None);
+    EXPECT_EQ(values[261], 42);
+    EXPECT_EQ(values[128 * 260 + 128], 73);
+    EXPECT_EQ(values[258 * 260 + 258], 91);
+    EXPECT_EQ(values[2 * 260 + 3], 34);
+    EXPECT_EQ(values[0], 0);
+    EXPECT_EQ(values[259 * 260 + 259], 259 * 260 + 259);
+  }
+  EXPECT_TRUE(std::filesystem::remove(path));
+
   pr::uncasted_gdal_raster_view<int> empty;
   EXPECT_THROW((pr::buffer_raster<int, pr::access::read_write>(empty)),
     std::invalid_argument);
