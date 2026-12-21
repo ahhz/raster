@@ -132,7 +132,8 @@ namespace pronto {
     template<class Raster, contiguity Contiguity>
     class patch_raster_transform
     {
-      using full_patch_info_raster = transform_raster_view<patch_info_lookup, gdal_raster_view<int> >;
+      using full_patch_info_raster = transform_raster_view<patch_info_lookup,
+        buffered_raster_view<int, access::read_write> >;
       using patch_info_raster = typename traits<full_patch_info_raster>::sub_raster;
  
     public:
@@ -344,7 +345,7 @@ namespace pronto {
       }
     
       Raster m_raster;
-      mutable gdal_raster_view<int> m_index; 
+      mutable buffered_raster_view<int, access::read_write> m_index;
 
       // must be declared before m_patch_info_raster
       mutable std::shared_ptr< std::vector<patch_info> > m_patch_info; 

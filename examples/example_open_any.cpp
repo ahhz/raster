@@ -9,7 +9,7 @@ int main()
 {
   // prepare a file in a separate scope 
   {
-    auto raster = pr::create<int>("test.tif", 3, 4, GDT_Byte);
+    auto raster = pr::create_casting<int>("test.tif", 3, 4, GDT_Byte);
     auto i = 0;
     for (auto&& v : raster) {
       i = (i + 3) % 7;

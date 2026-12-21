@@ -8,8 +8,8 @@ namespace pr = pronto::raster;
 
 int main()
 {
-  auto a = pr::create_temp<int>(3, 4, GDT_Byte);
-  auto b = pr::create_temp<int>(3, 4, GDT_Byte);
+  auto a = pr::create_temp_casting<int>(3, 4, GDT_Byte);
+  auto b = pr::create_temp_casting<int>(3, 4, GDT_Byte);
   int count = 0;
   for (auto&& i : a) {
     i = count++;

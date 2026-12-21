@@ -7,7 +7,7 @@ namespace pr = pronto::raster;
 
 int main()
 {
-  auto raster = pr::create<int>("test.tif", 3, 4, GDT_Byte);
+  auto raster = pr::create_casting<int>("test.tif", 3, 4, GDT_Byte);
   int i = 0;
   for (auto&& v : raster) {
     i = (i + 3) % 7;

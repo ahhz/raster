@@ -70,7 +70,7 @@ namespace pronto {
     {
     public:
       template<class T>
-      using raster_type = gdal_raster_view<T>;
+      using raster_type = buffered_raster_view<T, access::read_write>;
 
       template<class T, class U>
       raster_type<T> create(const raster_type<U>& model) const

@@ -20,6 +20,7 @@
 #include <pronto/raster/nodata_transform.h>
 #include <pronto/raster/optional.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <memory>
@@ -48,8 +49,7 @@ namespace pronto
 
         GDALRasterBlock* block = band->GetLockedBlockRef(major_col, major_row);
         if (block == nullptr) {
-          assert(false);
-          throw("trying to open inaccessible GDALRasterBlock");
+          throw(reading_from_raster_failed{});
         }
         auto deleter = [](GDALRasterBlock* b) {b->DropLock(); };
         m_block.reset(block, deleter);
@@ -181,7 +181,9 @@ namespace pronto
       }
       void decrement() {
         auto d = std::distance(m_block.get_iterator(0, 0), m_pos);
-        if (d % m_block.block_cols() > 0) {
+        int block_cols = m_block.block_cols();
+        int first_col = std::max(m_block.major_col() * block_cols, m_view->m_first_col);
+        if (d % block_cols > first_col % block_cols) {
           --m_pos;
         }
         else
@@ -365,6 +367,7 @@ namespace pronto
 
         CPLErr get_geo_transform(double* padfTransform) const
         {
+          if (!m_band) throw(gdal_raster_view_works_on_unitialized_band{});
           CPLErr err = m_band->GetDataset()->GetGeoTransform(padfTransform);
 
           // Set this default affine transformation to be consistent with ARCGIS
@@ -409,6 +412,32 @@ namespace pronto
           return rows() * cols();
         };
 
+        int get_block_rows() const
+        {
+          if (!m_band) throw(gdal_raster_view_works_on_unitialized_band{});
+          int rows, cols;
+          m_band->GetBlockSize(&cols, &rows);
+          return rows;
+        }
+
+        int get_block_cols() const
+        {
+          if (!m_band) throw(gdal_raster_view_works_on_unitialized_band{});
+          int rows, cols;
+          m_band->GetBlockSize(&cols, &rows);
+          return cols;
+        }
+
+        int get_first_row() const
+        {
+          return m_first_row;
+        }
+
+        int get_first_col() const
+        {
+          return m_first_col;
+        }
+
         uncasted_gdal_raster_view sub_raster(int first_row, int first_col, int rows, int cols) const
         {
           uncasted_gdal_raster_view out{ m_band };
@@ -435,8 +464,9 @@ namespace pronto
 
         std::optional<T> get_nodata_value() const
         {
-          int* check = nullptr;
-          double value = m_band->GetNoDataValue(check);
+          if (!m_band) throw(gdal_raster_view_works_on_unitialized_band{});
+          int check = 0;
+          double value = m_band->GetNoDataValue(&check);
           if (check) return std::optional<T>{static_cast<T>(value)};
           return std::optional<T>{};
         }
@@ -452,10 +482,10 @@ namespace pronto
       //friend class const_iterator;
       friend class uncasted_gdal_raster_iterator<value_type, IterationType, AccessType>;
       std::shared_ptr<GDALRasterBand> m_band;
-      int m_rows;
-      int m_cols;
-      int m_first_row;
-      int m_first_col;
+      int m_rows = 0;
+      int m_cols = 0;
+      int m_first_row = 0;
+      int m_first_col = 0;
     };
 
 

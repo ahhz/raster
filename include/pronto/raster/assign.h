@@ -12,6 +12,7 @@
 
 
 #include <pronto/raster/gdal_raster_view.h>
+#include <pronto/raster/buffered_raster_view.h>
 #include <pronto/raster/uncasted_gdal_raster_view.h>
 #include <pronto/raster/optional.h>
 #include <pronto/raster/raster.h>
@@ -143,6 +144,12 @@ namespace pronto {
       int block_row_size, block_col_size;
       out.get_band()->GetBlockSize(&block_col_size, &block_row_size);
       assign_blocked(out, in, block_row_size, block_col_size);
+    }
+
+    template<class T, access AType, iteration_type IType, class RasterViewIn>
+    void assign_blocked(buffered_raster_view<T, AType, IType>& out, const RasterViewIn& in)
+    {
+      assign_blocked(out, in, out.get_block_rows(), out.get_block_cols());
     }
     
   }

@@ -48,6 +48,7 @@ endif(WIN32)
 set(pronto_raster_files
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/access_type.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/assign.h
+	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/buffered_raster_view.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/circular_edge_window_view.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/circular_window_view.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/distance_transform.h
@@ -56,6 +57,7 @@ set(pronto_raster_files
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/exceptions.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/fuzzy_kappa.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/gdal_block.h
+	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/gdal_data_type.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/gdal_includes.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/gdal_raster_iterator.h
 	${CMAKE_CURRENT_SOURCE_DIR}/include/pronto/raster/gdal_raster_view.h
@@ -137,6 +139,7 @@ if(CREATE_PRONTO_RASTER_TEST)
 
 	set(test_files
 		${CMAKE_CURRENT_SOURCE_DIR}/tests/any_blind_raster_tests.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/tests/buffered_io_tests.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/tests/dependencies_tests.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/tests/edge_view_tests.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/tests/gdal_raster_view_tests.cpp
@@ -158,6 +161,7 @@ if(CREATE_PRONTO_RASTER_TEST)
 	add_test(NAME pronto_test COMMAND pronto_test)
 
 	add_executable(pronto_indicator_test
+		${CMAKE_CURRENT_SOURCE_DIR}/tests/buffered_io_tests.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/tests/moving_window_indicator_tests.cpp
 	)
 	target_link_libraries(pronto_indicator_test PRIVATE pronto_raster GTest::gtest_main)
@@ -169,7 +173,6 @@ endif()
 #
 if(CREATE_PRONTO_RASTER_BENCHMARK)
 
-	find_package(Python COMPONENTS Interpreter Development REQUIRED)
 	find_package(benchmark CONFIG REQUIRED)
 	set(benchmark_files
 		${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/benchmark.cpp
@@ -179,7 +182,6 @@ if(CREATE_PRONTO_RASTER_BENCHMARK)
 	set_target_properties(pronto_benchmark PROPERTIES CXX_STANDARD 20)
 	target_link_libraries(pronto_benchmark PRIVATE pronto_raster)
 	target_link_libraries(pronto_benchmark PRIVATE benchmark::benchmark)
-	target_link_libraries(pronto_benchmark PRIVATE Python::Python)
 endif()
 
 ################################################################

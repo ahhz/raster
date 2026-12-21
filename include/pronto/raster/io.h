@@ -14,7 +14,9 @@
 
 #pragma once
 #include <pronto/raster/assign.h>
+#include <pronto/raster/buffered_raster_view.h>
 #include <pronto/raster/exceptions.h>
+#include <pronto/raster/gdal_data_type.h>
 #include <pronto/raster/gdal_includes.h>
 #include <pronto/raster/gdal_raster_view.h>
 #include <pronto/raster/uncasted_gdal_raster_view.h>
@@ -34,73 +36,6 @@ namespace pronto
     };
 
     namespace detail {
-      template<typename T> struct native_gdal_data_type
-      {
-        static const GDALDataType value = GDT_Unknown;
-      };
-
-      template<> struct native_gdal_data_type<int32_t>
-      {
-        static const GDALDataType value = GDT_Int32;
-      };
-
-      template<>
-      struct native_gdal_data_type<uint32_t>
-      {
-        static const GDALDataType value = GDT_UInt32;
-      };
-
-      template<> struct native_gdal_data_type<int16_t>
-      {
-        static const GDALDataType value = GDT_Int16;
-      };
-
-      template<> struct native_gdal_data_type<uint16_t>
-      {
-        static const GDALDataType value = GDT_UInt16;
-      };
-
-      template<> struct native_gdal_data_type<uint8_t>
-      {
-        static const GDALDataType value = GDT_Byte;
-      };
-
-      template<> struct native_gdal_data_type<bool>
-      {
-        static const GDALDataType value = GDT_Byte;
-      };
-
-      template<> struct native_gdal_data_type<float>
-      {
-        static const GDALDataType value = GDT_Float32;
-      };
-
-      template<> struct native_gdal_data_type<double>
-      {
-        static const GDALDataType value = GDT_Float64;
-      };
-  /*
-      template<> struct native_gdal_data_type<cint16_t>
-      {
-        static const GDALDataType value = GDT_CInt16;
-      };
-
-      template<> struct native_gdal_data_type<cint32_t>
-      {
-        static const GDALDataType value = GDT_CInt32;
-      };
-      template<> struct native_gdal_data_type<cfloat32_t>
-      {
-        static const GDALDataType value = GDT_CFloat32;
-      };
-      template<> struct native_gdal_data_type<cfloat64_t>
-      {
-        static const GDALDataType value = GDT_CFloat64;
-      };
-
-      */
-
-  
       GDALDataset* create_compressed_gdaldataset(
           const std::filesystem::path& path, int rows, int cols
           , GDALDataType datatype, int nBands = 1);
@@ -148,11 +83,8 @@ namespace pronto
           , const gdal_raster_view_base& model,
           GDALDataType datatype, is_temporary is_temp);
     } // detail
-    template<class T>
-    static const GDALDataType gdal_data_type = detail::native_gdal_data_type<T>::value;
-
     template<class T, iteration_type IterationType = iteration_type::multi_pass, access AccessType = access::read_write>
-    gdal_raster_view<T, IterationType, AccessType> open(const std::filesystem::path& path,int band_index = 1)
+    gdal_raster_view<T, IterationType, AccessType> open_casting(const std::filesystem::path& path,int band_index = 1)
     {
       auto dataset = detail::open_dataset(path, AccessType);
       auto band = detail::open_band(dataset, band_index);
@@ -160,7 +92,7 @@ namespace pronto
     }
 
     template<class T, iteration_type IterationType = iteration_type::multi_pass>
-    auto create(const std::filesystem::path& path, int rows, int cols, GDALDataType data_type = gdal_data_type<T>)
+    auto create_casting(const std::filesystem::path& path, int rows, int cols, GDALDataType data_type = gdal_data_type<T>)
     {
       if (data_type == GDT_Unknown)
       {
@@ -175,7 +107,7 @@ namespace pronto
 
     
     template<class T, iteration_type IterationType = iteration_type::multi_pass>
-    auto create_temp(int rows, int cols, GDALDataType data_type = gdal_data_type<T>)
+    auto create_temp_casting(int rows, int cols, GDALDataType data_type = gdal_data_type<T>)
     {
       if (data_type == GDT_Unknown) {
         throw(creating_a_raster_failed{});
@@ -189,25 +121,8 @@ namespace pronto
       return gdal_raster_view<T, IterationType, access::read_write>(band);
     }
 
-    // this is still an experiment
     template<class T, iteration_type IterationType = iteration_type::multi_pass>
-    auto create_temp_uncasted(int rows, int cols)
-    {
-      auto data_type = gdal_data_type<T>;
-      if (data_type == GDT_Unknown) {
-        throw(creating_a_raster_failed{});
-      }
-
-      auto path = detail::get_temp_tiff_path();
-
-      std::shared_ptr<GDALRasterBand> band = detail::create_band
-      (path, rows, cols, data_type, is_temporary::yes);
-
-      return uncasted_gdal_raster_view<T, IterationType, access::read_write>(band);
-    }
-
-    template<class T, iteration_type IterationType = iteration_type::multi_pass>
-    auto create_from_model
+    auto create_from_model_casting
       ( const std::filesystem::path& path
       , const gdal_raster_view_base& model
       , GDALDataType data_type = gdal_data_type<T>)
@@ -223,7 +138,7 @@ namespace pronto
     }
 
     template<class T, iteration_type IterationType = iteration_type::multi_pass>
-    auto create_compressed_from_model
+    auto create_compressed_from_model_casting
     (const std::filesystem::path& path
       , const gdal_raster_view_base& model
       , GDALDataType data_type = gdal_data_type<T>)
@@ -239,7 +154,7 @@ namespace pronto
     }
 
     template<class T, iteration_type IterationType = iteration_type::multi_pass>
-    auto create_temp_from_model(
+    auto create_temp_from_model_casting(
       const gdal_raster_view_base& model
       , GDALDataType data_type = gdal_data_type<T>)
     {
@@ -256,7 +171,7 @@ namespace pronto
     }
 
     template<class T, iteration_type IterationType = iteration_type::multi_pass, access AccessType = access::read_write>
-    auto make_gdalrasterdata_view(std::shared_ptr<GDALRasterBand> band, GDALDataType data_type = gdal_data_type<T>)
+    auto make_casting_gdalrasterdata_view(std::shared_ptr<GDALRasterBand> band, GDALDataType data_type = gdal_data_type<T>)
     {
       if (data_type == GDT_Unknown) {
         throw(creating_a_raster_failed{});
@@ -266,24 +181,142 @@ namespace pronto
     }
 
     template<class T, iteration_type IterationType = iteration_type::multi_pass, access AccessType = access::read_write>
-    auto make_gdalrasterdata_view(
+    auto make_casting_gdalrasterdata_view(
       GDALRasterBand* band
       , GDALDataType data_type =gdal_data_type<T>)
     {
       std::shared_ptr<GDALRasterBand> sh_band(band, [](GDALRasterBand*) {});
-      return make_gdalrasterdata_view<T, IterationType, AccessType>(sh_band, data_type);
+      return make_casting_gdalrasterdata_view<T, IterationType, AccessType>(sh_band, data_type);
     }
 
-    template<class T, iteration_type I = iteration_type::multi_pass, access A = access::read_write>
-    gdal_raster_variant<I, A> open_variant_typed(std::shared_ptr<GDALRasterBand> band)
+    namespace detail {
+      template<buffered_pixel_type T>
+      void require_native_output_type(GDALDataType data_type)
+      {
+        if (data_type != gdal_data_type<T>) {
+          throw std::invalid_argument(
+            "writable buffered raster requires a matching GDAL data type; use casting I/O for conversion");
+        }
+      }
+
+      template<buffered_pixel_type T, iteration_type I, access A>
+      buffered_raster_view<T, A, I> buffer_band(std::shared_ptr<GDALRasterBand> band)
+      {
+        if (!band) throw(gdal_raster_view_works_on_unitialized_band{});
+        if (band->GetRasterDataType() == gdal_data_type<T>) {
+          return buffered_raster_view<T, A, I>(
+            uncasted_gdal_raster_view<T, I, A>(std::move(band)));
+        }
+        if constexpr (A == access::read_only) {
+          return buffered_raster_view<T, A, I>(
+            gdal_raster_view<T, I, A>(std::move(band)));
+        } else {
+          throw std::invalid_argument(
+            "writable buffered raster requires a matching GDAL data type; use casting I/O for conversion");
+        }
+      }
+    }
+
+    template<detail::buffered_pixel_type T, iteration_type I = iteration_type::multi_pass,
+      access A = access::read_write>
+    auto open(const std::filesystem::path& path, int band_index = 1)
     {
-      auto raster = uncasted_gdal_raster_view <T, I, A>(band);
+      auto dataset = detail::open_dataset(path, A);
+      return detail::buffer_band<T, I, A>(detail::open_band(dataset, band_index));
+    }
+
+    template<detail::buffered_pixel_type T, iteration_type I = iteration_type::multi_pass>
+    auto create(const std::filesystem::path& path, int rows, int cols,
+      GDALDataType data_type = gdal_data_type<T>)
+    {
+      detail::require_native_output_type<T>(data_type);
+      return detail::buffer_band<T, I, access::read_write>(
+        detail::create_band(path, rows, cols, data_type, is_temporary::no));
+    }
+
+    template<detail::buffered_pixel_type T, iteration_type I = iteration_type::multi_pass>
+    auto create_temp(int rows, int cols, GDALDataType data_type = gdal_data_type<T>)
+    {
+      detail::require_native_output_type<T>(data_type);
+      return detail::buffer_band<T, I, access::read_write>(
+        detail::create_band(detail::get_temp_tiff_path(), rows, cols, data_type, is_temporary::yes));
+    }
+
+    template<detail::buffered_pixel_type T, iteration_type I = iteration_type::multi_pass>
+    auto create_temp_uncasted(int rows, int cols)
+    {
+      return create_temp<T, I>(rows, cols);
+    }
+
+    template<detail::buffered_pixel_type T, iteration_type I = iteration_type::multi_pass>
+    auto create_from_model(const std::filesystem::path& path, const gdal_raster_view_base& model,
+      GDALDataType data_type = gdal_data_type<T>)
+    {
+      detail::require_native_output_type<T>(data_type);
+      return detail::buffer_band<T, I, access::read_write>(
+        detail::create_band_from_model(path, model, data_type, is_temporary::no));
+    }
+
+    template<detail::buffered_pixel_type T, iteration_type I = iteration_type::multi_pass>
+    auto create_compressed_from_model(const std::filesystem::path& path,
+      const gdal_raster_view_base& model, GDALDataType data_type = gdal_data_type<T>)
+    {
+      detail::require_native_output_type<T>(data_type);
+      return detail::buffer_band<T, I, access::read_write>(
+        detail::create_compressed_band_from_model(path, model, data_type, is_temporary::no));
+    }
+
+    template<detail::buffered_pixel_type T, iteration_type I = iteration_type::multi_pass>
+    auto create_temp_from_model(const gdal_raster_view_base& model,
+      GDALDataType data_type = gdal_data_type<T>)
+    {
+      detail::require_native_output_type<T>(data_type);
+      return detail::buffer_band<T, I, access::read_write>(
+        detail::create_band_from_model(detail::get_temp_tiff_path(), model, data_type, is_temporary::yes));
+    }
+
+    template<detail::buffered_pixel_type T, iteration_type I = iteration_type::multi_pass,
+      access A = access::read_write>
+    auto make_gdalrasterdata_view(std::shared_ptr<GDALRasterBand> band,
+      GDALDataType data_type = gdal_data_type<T>)
+    {
+      if (data_type == GDT_Unknown) throw(creating_a_raster_failed{});
+      return detail::buffer_band<T, I, A>(std::move(band));
+    }
+
+    template<detail::buffered_pixel_type T, iteration_type I = iteration_type::multi_pass,
+      access A = access::read_write>
+    auto make_gdalrasterdata_view(GDALRasterBand* band, GDALDataType data_type = gdal_data_type<T>)
+    {
+      return make_gdalrasterdata_view<T, I, A>(
+        std::shared_ptr<GDALRasterBand>(band, [](GDALRasterBand*) {}), data_type);
+    }
+
+    template<iteration_type I = iteration_type::multi_pass, access A = access::read_write>
+    struct buffered_raster_variant_helper
+    {
+      template<class T> using plain_type = buffered_raster_view<T, A, I>;
+      template<class T> using nodata_type = nodata_transformed_view<plain_type<T>>;
+      using type = std::variant<
+        plain_type<std::uint8_t>, plain_type<std::int16_t>, plain_type<std::uint16_t>,
+        plain_type<std::int32_t>, plain_type<std::uint32_t>, plain_type<float>, plain_type<double>,
+        nodata_type<std::uint8_t>, nodata_type<std::int16_t>, nodata_type<std::uint16_t>,
+        nodata_type<std::int32_t>, nodata_type<std::uint32_t>, nodata_type<float>, nodata_type<double>>;
+    };
+
+    template<iteration_type I = iteration_type::multi_pass, access A = access::read_write>
+    using buffered_raster_variant = typename buffered_raster_variant_helper<I, A>::type;
+
+    template<class T, iteration_type I = iteration_type::multi_pass, access A = access::read_write>
+    buffered_raster_variant<I, A> open_variant_typed(std::shared_ptr<GDALRasterBand> band)
+    {
+      auto raster = detail::buffer_band<T, I, A>(std::move(band));
       auto nodata_value = raster.get_nodata_value();
       if (nodata_value) {
-        return gdal_raster_variant<I, A>{nodata_to_optional(raster, *nodata_value)};
+        return buffered_raster_variant<I, A>{nodata_to_optional(raster, *nodata_value)};
       }
       else {
-        return gdal_raster_variant<I, A>{raster};
+        return buffered_raster_variant<I, A>{raster};
       }
     }
 
@@ -294,11 +327,11 @@ namespace pronto
     {
       auto dataset = detail::open_dataset(path, A);
       auto band = detail::open_band(dataset, band_index);
-      return uncasted_gdal_raster_view <T, I, A>(band);
+      return detail::buffer_band<T, I, A>(std::move(band));
     }
 
     template<iteration_type IterationType = iteration_type::multi_pass, access AccessType = access::read_write>
-    gdal_raster_variant<IterationType, AccessType> open_variant(const std::filesystem::path& path,
+    buffered_raster_variant<IterationType, AccessType> open_variant(const std::filesystem::path& path,
       int band_index = 1)
     {
       auto dataset = detail::open_dataset(path, AccessType);
@@ -319,8 +352,7 @@ namespace pronto
           //case GDT_CFloat32: return
           //case GDT_CFloat64: return 
       }
-      throw("could not open raster of unknown or complex type");
-      return  gdal_raster_variant<IterationType, AccessType>{};
+      throw std::invalid_argument("could not open raster of unknown or complex type");
     }
   }
 }

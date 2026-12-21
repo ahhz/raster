@@ -20,10 +20,10 @@ namespace pronto
     {
     public:
       template<class T> 
-      using type = gdal_raster_view<T>;
+      using type = buffered_raster_view<T, access::read_write>;
 
       template<class T>
-      gdal_raster_view<T> allocate(int rows, int cols)
+      type<T> allocate(int rows, int cols)
       {
         return create_temp<T>(rows, cols);
       }

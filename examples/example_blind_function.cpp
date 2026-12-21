@@ -27,7 +27,7 @@ int main()
 {
   // prepare a raster in separate scope
   {
-    auto raster = pr::create<int>("demo.tif", 3, 4, GDT_Byte);
+    auto raster = pr::create_casting<int>("demo.tif", 3, 4, GDT_Byte);
     auto i = 0;
     for (auto&& v : raster) {
       i = (i + 3) % 7;

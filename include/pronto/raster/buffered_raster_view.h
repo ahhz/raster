@@ -5,601 +5,468 @@
 //
 // Distributed under the MIT Licence (http://opensource.org/licenses/MIT)
 //=======================================================================
-//
-// This is a variant of gdal_raster_view for the instance where it is assured
-// that the GDALDataType is corresponding to the value_type
-//
 
 #pragma once
 
-#include <pronto/raster/access_type.h>
-#include <pronto/raster/complex_numbers.h>
-#include <pronto/raster/exceptions.h>
-#include <pronto/raster/gdal_includes.h>
-#include <pronto/raster/gdal_raster_iterator.h>
 #include <pronto/raster/gdal_raster_view.h>
-#include <pronto/raster/nodata_transform.h>
-#include <pronto/raster/optional.h>
+#include <pronto/raster/gdal_data_type.h>
+#include <pronto/raster/raster.h>
+#include <pronto/raster/traits.h>
+#include <pronto/raster/uncasted_gdal_raster_view.h>
 
-
-#include <cassert>
+#include <algorithm>
+#include <array>
+#include <concepts>
 #include <cstdint>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <type_traits>
-#include <filesystem>
-#include <variant>
-namespace pronto
-{
-  namespace raster
-  {
-    template<class T, access AccessType> // template argument for AccessType is now ignored
-    struct buffered_block
-    {
-      using value_type = T;
-      using iterator = value_type*;
+#include <utility>
+#include <vector>
 
-      buffered_block() = default;
+namespace pronto {
+  namespace raster {
+    namespace detail {
+      template<class T>
+      concept buffered_pixel_type =
+        std::same_as<T, std::uint8_t> ||
+        std::same_as<T, std::int16_t> ||
+        std::same_as<T, std::uint16_t> ||
+        std::same_as<T, std::int32_t> ||
+        std::same_as<T, std::uint32_t> ||
+        std::same_as<T, float> ||
+        std::same_as<T, double>;
 
-      template<RasterConcept Raster>
-      buffered_block(Raster r, int block_size_rows, int block_size_cols)
-        : m_block_rows(block_size_rows)
-        , m_block_cols(block_size_cols)
-        , m_major_row(0)
-        , m_major_col(0)
+      template<class Raster, class T>
+      concept buffered_source =
+        RasterConcept<Raster> && buffered_pixel_type<T> &&
+        std::same_as<typename traits<Raster>::value_type, T> &&
+        requires(const Raster& raster) {
+          raster.sub_raster(0, 0, 1, 1).begin();
+        };
+
+      template<buffered_pixel_type T, class Raster>
+      class buffered_raster_band : public GDALRasterBand
       {
-        auto f = [&](int new_major, int new_minor)
+      public:
+        buffered_raster_band(GDALDataset* dataset, Raster raster,
+          std::optional<T> nodata)
+          : m_raster(std::move(raster)), m_nodata(nodata)
         {
-
+          poDS = dataset;
+          nBand = 1;
+          nRasterXSize = m_raster.cols();
+          nRasterYSize = m_raster.rows();
+          eDataType = gdal_data_type<T>;
+          eAccess = GA_ReadOnly;
+          nBlockXSize = std::min(128, nRasterXSize);
+          nBlockYSize = std::min(128, nRasterYSize);
         }
-      }
 
-      void reset(int major_row, int major_col)
-      {
-        m_reset_fun(major_row, major_col);
-      }
-
-      void reset()
-      {
-        m_block.reset();
-      }
-      int block_rows() const
-      {
-        return m_block_rows;
-      }
-
-      int block_cols() const
-      {
-        return m_block_cols;
-      }
-      int major_row() const
-      {
-        return m_major_row;
-      }
-
-      int major_col() const
-      {
-        return m_major_col;
-      }
-
-      iterator get_iterator(int minor_row, int minor_col) const
-      {
-        auto block_start = static_cast<iterator>(m_block->GetDataRef());
-        return block_start + (minor_row * block_cols() + minor_col);
-      }
-
-      iterator get_null_iterator() const
-      {
-        return nullptr;
-      }
-
-      void mark_dirty() const //mutable
-      {
-        m_block->MarkDirty();
-      }
-
-    private:
-      std::function(void(int, int)) m_reset_func;
-      int m_block_rows;
-      int m_block_cols;
-      int m_block_start_row
-      int m_block_start_col;
-      mutable std::shared_ptr< std::vector<T> > m_block;
-    };
-
-    template<class, iteration_type, access> class uncasted_gdal_raster_view; // forward declaration
-
-    template<class T, iteration_type IterationType = iteration_type::multi_pass, access AccessType = access::read_write>
-    class uncasted_gdal_raster_iterator
-      : public iterator_facade<uncasted_gdal_raster_iterator<T, IterationType, AccessType>>
-    {
-      using block_type = uncasted_block<T, AccessType>;
-      using block_iterator_type = typename block_type::iterator;
-      using view_type = uncasted_gdal_raster_view<T, IterationType, AccessType>;
-
-
-    public:
-      static const bool is_single_pass = IterationType == iteration_type::single_pass;
-      static const bool is_mutable = AccessType != access::read_only;
-      using value_type = T;
-
-      uncasted_gdal_raster_iterator()
-        : m_block()
-        , m_end_of_stretch(block_iterator_type{})
-        , m_pos(block_iterator_type{})
-        //      , m_stride(0)
-      {}
-
-      uncasted_gdal_raster_iterator(const uncasted_gdal_raster_iterator&) = default;
-      uncasted_gdal_raster_iterator(uncasted_gdal_raster_iterator&&) = default;
-      uncasted_gdal_raster_iterator& operator=(const uncasted_gdal_raster_iterator&) = default;
-      uncasted_gdal_raster_iterator& operator=(uncasted_gdal_raster_iterator&&) = default;
-      ~uncasted_gdal_raster_iterator() = default;
-
-
-      auto dereference() const {
-        if constexpr (is_mutable)
+        double GetNoDataValue(int* success = nullptr) override
         {
-          if constexpr (is_single_pass)
-          {
-            return put_get_proxy_reference<const uncasted_gdal_raster_iterator&>(*this);
-          }
-          else {
-            return put_get_proxy_reference<uncasted_gdal_raster_iterator>(*this);
-          }
+          if (success) *success = m_nodata.has_value();
+          return m_nodata ? static_cast<double>(*m_nodata) : 0.0;
         }
-        else {
-          return get();
-        }
-      }
 
-      void increment() {
-        ++m_pos;
-
-        if (m_pos == m_end_of_stretch) {
-          --m_pos;
-          goto_index(get_index() + 1);
-        }
-      }
-      void decrement() {
-        auto d = std::distance(m_block.get_iterator(0, 0), m_pos);
-        if (d % m_block.block_cols() > 0) {
-          --m_pos;
-        }
-        else
+      protected:
+        CPLErr IReadBlock(int block_x, int block_y, void* data) override
         {
-          goto_index(get_index() - 1);
-        }
-      }
-
-      void advance(std::ptrdiff_t offset) {
-        goto_index(get_index() + offset);
-      }
-
-      bool equal_to(const uncasted_gdal_raster_iterator& other) const {
-        return m_pos == other.m_pos;
-      }
-
-      std::ptrdiff_t distance_to(const uncasted_gdal_raster_iterator& other) const {
-        return other.get_index() - get_index();
-      }
-    private:
-      friend class put_get_proxy_reference<const uncasted_gdal_raster_iterator&>;
-      friend class put_get_proxy_reference<uncasted_gdal_raster_iterator>;
-
-      T get() const
-      {
-        return *static_cast<T*>(m_pos);
-      }
-
-      void put(const T& value) const
-        requires (AccessType != access::read_only)
-      {
-        *static_cast<T*>(m_pos) = value;
-      }
-
-    private:
-      friend class uncasted_gdal_raster_view<T, IterationType, AccessType>;
-
-      void find_begin(const view_type* view)
-      {
-        m_view = view;
-        goto_index(0);
-      }
-
-      void find_end(const view_type* view)
-      {
-        m_view = view;
-        goto_index(static_cast<long long>(m_view->rows()) * static_cast<long long>(m_view->cols()));
-      }
-
-    private:
-
-      long long get_index() const
-      {
-        // it might seem more efficient to just add an index member to the
-        // iterator, however the hot-path is operator++ and operator*(),
-        // keep those as simple as possible
-
-        int block_rows = m_block.block_rows();
-        int block_cols = m_block.block_cols();
-
-        int major_row = m_block.major_row();
-        int major_col = m_block.major_col();
-
-        block_iterator_type start = m_block.get_iterator(0, 0);
-
-        int index_in_block = static_cast<int>(std::distance(start, m_pos)); //  not -1 because m_pos has not been incremented
-        assert(index_in_block >= 0);
-
-        int minor_row = index_in_block / block_cols;
-        int minor_col = index_in_block % block_cols;
-
-        int gdaldata_row = major_row * block_rows + minor_row;
-        int gdaldata_col = major_col * block_cols + minor_col;
-        int row = gdaldata_row - m_view->m_first_row;
-        int col = gdaldata_col - m_view->m_first_col;
-
-        long long index;
-        // in last block? one past the last element?
-        if (row == m_view->rows() || col == m_view->cols()) {
-
-          index = static_cast<long long>(m_view->rows()) * static_cast<long long>(m_view->cols());
-        }
-        else {
-          index = static_cast<long long>(row) * static_cast<long long> (m_view->cols()) + static_cast<long long>(col);
-        }
-        assert(index <= static_cast<long long>(m_view->rows()) * static_cast<long long>(m_view->cols()));
-        return index;
-      }
-
-      void goto_index(long long index)
-      {
-        if (index == static_cast<long long>(m_view->cols()) * static_cast<long long>(m_view->rows())) {
-          if (index == 0) { // empty raster, no place to go
-            m_pos = m_block.get_null_iterator();
-          }
-          else {
-            // Go to last block, one past the last element.
-            goto_index(index - 1);
-            ++m_pos;
+          try {
+            const int first_col = block_x * nBlockXSize;
+            const int first_row = block_y * nBlockYSize;
+            const int cols = std::min(nBlockXSize, nRasterXSize - first_col);
+            const int rows = std::min(nBlockYSize, nRasterYSize - first_row);
+            auto* output = static_cast<T*>(data);
+            std::fill_n(output, static_cast<std::size_t>(nBlockXSize) *
+              nBlockYSize, T{});
+            auto region = m_raster.sub_raster(first_row, first_col, rows, cols);
+            auto source = region.begin();
+            for (int row = 0; row < rows; ++row) {
+              for (int col = 0; col < cols; ++col) {
+                output[static_cast<std::size_t>(row) * nBlockXSize + col] = *source;
+                if (row + 1 < rows || col + 1 < cols) ++source;
+              }
+            }
+            return CE_None;
+          } catch (const std::exception& error) {
+            CPLError(CE_Failure, CPLE_AppDefined,
+              "Could not evaluate buffered raster block: %s", error.what());
+            return CE_Failure;
+          } catch (...) {
+            CPLError(CE_Failure, CPLE_AppDefined,
+              "Could not evaluate buffered raster block: unknown exception");
+            return CE_Failure;
           }
         }
-        else {
 
-          int row = static_cast<int>(index / m_view->cols());
-          int col = static_cast<int>(index % m_view->cols());
+      protected:
+        Raster m_raster;
 
-          int gdaldata_row = row + m_view->m_first_row;
-          int gdaldata_col = col + m_view->m_first_col;
+      private:
+        std::optional<T> m_nodata;
+      };
 
-          int block_rows = 0;
-          int block_cols = 0;
+      template<buffered_pixel_type T, iteration_type SourceIteration, access SourceAccess>
+      class buffered_gdal_raster_band
+        : public buffered_raster_band<T, gdal_raster_view<T, SourceIteration, SourceAccess>>
+      {
+        using source_type = gdal_raster_view<T, SourceIteration, SourceAccess>;
+        using base = buffered_raster_band<T, source_type>;
 
-          m_view->m_band->GetBlockSize(&block_cols, &block_rows);
+      public:
+        buffered_gdal_raster_band(GDALDataset* dataset, source_type raster,
+          std::optional<T> nodata)
+          : base(dataset, std::move(raster), nodata)
+        {
+          this->m_raster.get_band()->GetBlockSize(&m_native_cols, &m_native_rows);
+          this->nBlockXSize = std::min(m_native_cols, this->nRasterXSize);
+          this->nBlockYSize = std::min(m_native_rows, this->nRasterYSize);
+        }
 
-          int block_row = gdaldata_row / block_rows;
-          int block_col = gdaldata_col / block_cols;
+      protected:
+        CPLErr IReadBlock(int block_x, int block_y, void* data) override
+        {
+          try {
+            switch (this->m_raster.get_band()->GetRasterDataType()) {
+              case GDT_Byte: return read_block<std::uint8_t>(block_x, block_y, data);
+              case GDT_Int16: return read_block<std::int16_t>(block_x, block_y, data);
+              case GDT_UInt16: return read_block<std::uint16_t>(block_x, block_y, data);
+              case GDT_Int32: return read_block<std::int32_t>(block_x, block_y, data);
+              case GDT_UInt32: return read_block<std::uint32_t>(block_x, block_y, data);
+              case GDT_Int64: return read_block<std::int64_t>(block_x, block_y, data);
+              case GDT_UInt64: return read_block<std::uint64_t>(block_x, block_y, data);
+              case GDT_Float32: return read_block<float>(block_x, block_y, data);
+              case GDT_Float64: return read_block<double>(block_x, block_y, data);
+              default:
+                CPLError(CE_Failure, CPLE_NotSupported, "Unsupported GDAL source type");
+                return CE_Failure;
+            }
+          } catch (const std::exception& error) {
+            CPLError(CE_Failure, CPLE_AppDefined,
+              "Could not convert buffered GDAL block: %s", error.what());
+            return CE_Failure;
+          } catch (...) {
+            CPLError(CE_Failure, CPLE_AppDefined,
+              "Could not convert buffered GDAL block: unknown exception");
+            return CE_Failure;
+          }
+        }
 
-          int row_in_block = gdaldata_row % block_rows;
-          int col_in_block = gdaldata_col % block_cols;
-
-          m_block.reset(m_view->m_band.get(), block_row, block_col);
-          if constexpr (is_mutable) {
-            if (m_view->m_band->GetAccess() == GA_Update) {
-              m_block.mark_dirty();
+      private:
+        template<class Native>
+        CPLErr read_block(int block_x, int block_y, void* data)
+        {
+          auto band = this->m_raster.get_band();
+          auto* output = static_cast<T*>(data);
+          std::fill_n(output, static_cast<std::size_t>(this->nBlockXSize) *
+            this->nBlockYSize, T{});
+          const int first_col = block_x * this->nBlockXSize;
+          const int first_row = block_y * this->nBlockYSize;
+          const int cols = std::min(this->nBlockXSize, this->nRasterXSize - first_col);
+          const int rows = std::min(this->nBlockYSize, this->nRasterYSize - first_row);
+          const int x0 = this->m_raster.get_first_col() + first_col;
+          const int y0 = this->m_raster.get_first_row() + first_row;
+          const int x1 = x0 + cols;
+          const int y1 = y0 + rows;
+          std::vector<Native> native(static_cast<std::size_t>(m_native_cols) * m_native_rows);
+          for (int by = y0 / m_native_rows; by <= (y1 - 1) / m_native_rows; ++by) {
+            for (int bx = x0 / m_native_cols; bx <= (x1 - 1) / m_native_cols; ++bx) {
+              const auto result = band->ReadBlock(bx, by, native.data());
+              if (result != CE_None) return result;
+              const int block_col = bx * m_native_cols;
+              const int block_row = by * m_native_rows;
+              const int left = std::max(x0, block_col);
+              const int top = std::max(y0, block_row);
+              const int right = static_cast<int>(std::min<std::int64_t>(x1,
+                static_cast<std::int64_t>(block_col) + m_native_cols));
+              const int bottom = static_cast<int>(std::min<std::int64_t>(y1,
+                static_cast<std::int64_t>(block_row) + m_native_rows));
+              for (int row = top; row < bottom; ++row) {
+                const auto* in = native.data() +
+                  static_cast<std::size_t>(row - block_row) * m_native_cols + left - block_col;
+                auto* out = output +
+                  static_cast<std::size_t>(row - y0) * this->nBlockXSize + left - x0;
+                std::transform(in, in + (right - left), out,
+                  [](Native value) { return static_cast<T>(value); });
+              }
             }
           }
-
-          m_pos = m_block.get_iterator(row_in_block, col_in_block);
-
-          int end_col = std::min<int>((block_col + 1) * block_cols
-            , m_view->m_first_col + m_view->m_cols);
-
-          int minor_end_col = 1 + (end_col - 1) % block_cols;
-
-          m_end_of_stretch = m_block.get_iterator(row_in_block, minor_end_col);
+          return CE_None;
         }
-      }
 
-      const view_type* m_view;
-      block_type m_block;
-      block_iterator_type m_end_of_stretch;
-      block_iterator_type m_pos;
-    };
+        int m_native_cols;
+        int m_native_rows;
+      };
 
+      class buffered_raster_dataset : public GDALDataset
+      {
+      public:
+        template<buffered_pixel_type T, class Raster>
+        buffered_raster_dataset(std::in_place_type_t<T>, Raster raster)
+        {
+          if (raster.rows() <= 0 || raster.cols() <= 0) {
+            throw std::invalid_argument("buffered raster dimensions must be positive");
+          }
+          nRasterXSize = raster.cols();
+          nRasterYSize = raster.rows();
+          eAccess = GA_ReadOnly;
 
+          if constexpr (requires { raster.get_geo_transform(m_transform.data()); }) {
+            m_has_transform = raster.get_geo_transform(m_transform.data()) == CE_None;
+          }
+          if constexpr (requires { raster.get_band(); }) {
+            auto band = raster.get_band();
+            if (band && band->GetDataset() && band->GetDataset()->GetSpatialRef()) {
+              m_spatial_ref.reset(band->GetDataset()->GetSpatialRef()->Clone());
+            }
+          }
+          std::optional<T> nodata;
+          if constexpr (requires { raster.get_nodata_value(); }) {
+            nodata = raster.get_nodata_value();
+          }
+          SetBand(1, make_band<T>(this, std::move(raster), nodata));
+        }
 
-    template<class T, iteration_type IterationType = iteration_type::multi_pass, access AccessType = access::read_write>
-    class uncasted_gdal_raster_view : public std::ranges::view_interface<uncasted_gdal_raster_view<T, IterationType> >, public gdal_raster_view_base
+        CPLErr GetGeoTransform(double* transform) override
+        {
+          if (!m_has_transform) return CE_Failure;
+          std::copy(m_transform.begin(), m_transform.end(), transform);
+          return CE_None;
+        }
+
+        const OGRSpatialReference* GetSpatialRef() const override
+        {
+          return m_spatial_ref.get();
+        }
+
+      private:
+        template<buffered_pixel_type T, class Raster>
+        static GDALRasterBand* make_band(GDALDataset* dataset, Raster raster,
+          std::optional<T> nodata)
+        {
+          return new buffered_raster_band<T, Raster>(dataset, std::move(raster), nodata);
+        }
+
+        template<buffered_pixel_type T, iteration_type I, access A>
+        static GDALRasterBand* make_band(GDALDataset* dataset,
+          gdal_raster_view<T, I, A> raster, std::optional<T> nodata)
+        {
+          auto band = raster.get_band();
+          int cols = 0, rows = 0;
+          band->GetBlockSize(&cols, &rows);
+          const auto type = band->GetRasterDataType();
+          const bool supported = type == GDT_Byte || type == GDT_Int16 ||
+            type == GDT_UInt16 || type == GDT_Int32 || type == GDT_UInt32 ||
+            type == GDT_Int64 || type == GDT_UInt64 || type == GDT_Float32 ||
+            type == GDT_Float64;
+          constexpr std::int64_t max_temporary_bytes = 16 * 1024 * 1024;
+          const auto native_pixels = static_cast<std::int64_t>(cols) * rows;
+          const auto total_pixels = static_cast<std::int64_t>(band->GetXSize()) * band->GetYSize();
+          if (band->GetAccess() == GA_ReadOnly && supported && cols > 0 && rows > 0 &&
+              native_pixels < total_pixels &&
+              native_pixels <= max_temporary_bytes / GDALGetDataTypeSizeBytes(type) &&
+              native_pixels <= max_temporary_bytes / sizeof(T)) {
+            return new buffered_gdal_raster_band<T, I, A>(dataset, std::move(raster), nodata);
+          }
+          return new buffered_raster_band<T, gdal_raster_view<T, I, A>>(
+            dataset, std::move(raster), nodata);
+        }
+
+        std::array<double, 6> m_transform{};
+        bool m_has_transform = false;
+        std::unique_ptr<OGRSpatialReference> m_spatial_ref;
+      };
+    }
+
+    // Not thread-safe. The source must produce the same values on
+    // repeated, out-of-order sub_raster reads and retain neighborhood context.
+    // Externally owned input data must outlive the views and remain unchanged.
+    // Iterators must not outlive the particular view that produced them.
+    // Optional pixels require an explicit conversion and NoData policy.
+    // Uncasted GDAL sources reuse their band, including its access mode and
+    // full extent. Release all iterators before flushing a writable view.
+    template<detail::buffered_pixel_type T, access AccessType = access::read_only,
+      iteration_type IterationType = iteration_type::multi_pass>
+    class buffered_raster_view
+      : public std::ranges::view_interface<buffered_raster_view<T, AccessType, IterationType>>,
+        public gdal_raster_view_base
     {
-    private:
-   
+      using view_type = uncasted_gdal_raster_view<T, IterationType, AccessType>;
+
     public:
       using value_type = T;
+      using iterator = typename view_type::iterator;
 
-      uncasted_gdal_raster_view(std::shared_ptr<GDALRasterBand> band)
-        : m_band(band), m_rows(band->GetYSize()), m_cols(band->GetXSize()), m_first_row(0), m_first_col(0)
+      buffered_raster_view() = default;
+
+      template<class Raster>
+        requires (AccessType == access::read_only && detail::buffered_source<Raster, T>)
+      explicit buffered_raster_view(Raster raster,
+        std::integral_constant<access, AccessType> = {},
+        std::integral_constant<iteration_type, IterationType> = {})
+        : m_view(make_view(std::move(raster)))
+      {}
+
+      template<iteration_type SourceIteration>
+        requires (AccessType == access::read_write)
+      explicit buffered_raster_view(
+        uncasted_gdal_raster_view<T, SourceIteration, access::read_write> raster,
+        std::integral_constant<access, AccessType> = {},
+        std::integral_constant<iteration_type, IterationType> = {})
+        : m_view(make_view(std::move(raster)))
+      {}
+
+      template<access SourceAccess, iteration_type SourceIteration>
+        requires (AccessType == access::read_only || SourceAccess == access::read_write)
+      explicit buffered_raster_view(
+        buffered_raster_view<T, SourceAccess, SourceIteration> raster,
+        std::integral_constant<access, AccessType> = {},
+        std::integral_constant<iteration_type, IterationType> = {})
+        : m_view(reuse_band(raster))
+      {}
+
+      template<class Raster>
+        requires (AccessType == access::read_only && detail::buffered_source<Raster, T>)
+      explicit buffered_raster_view(Raster raster,
+        std::integral_constant<iteration_type, IterationType>)
+        : buffered_raster_view(std::move(raster))
+      {}
+
+      template<iteration_type SourceIteration>
+        requires (AccessType == access::read_write)
+      explicit buffered_raster_view(
+        uncasted_gdal_raster_view<T, SourceIteration, access::read_write> raster,
+        std::integral_constant<iteration_type, IterationType>)
+        : buffered_raster_view(std::move(raster))
+      {}
+
+      template<access SourceAccess, iteration_type SourceIteration>
+        requires (AccessType == access::read_only || SourceAccess == access::read_write)
+      explicit buffered_raster_view(
+        buffered_raster_view<T, SourceAccess, SourceIteration> raster,
+        std::integral_constant<iteration_type, IterationType>)
+        : buffered_raster_view(std::move(raster))
+      {}
+
+      iterator begin() const { return m_view.begin(); }
+      iterator end() const { return m_view.end(); }
+      int rows() const override { return m_view.rows(); }
+      int cols() const override { return m_view.cols(); }
+      int size() const override
       {
-        GDALDataType datatype = m_band->GetRasterDataType();
-        assert(datatype == gdal_data_type<value_type>); //GDALDataType must be consistent with value_type;
-        assert(GDALGetDataTypeSize(datatype) / 8 == sizeof(value_type)); //GDALDataType must be consistent with value_type;
-        assert(m_band->GetAccess() != GA_ReadOnly || AccessType != access::read_write);// Don't have write access for read only dataset
+        const auto count = static_cast<std::int64_t>(rows()) * cols();
+        if (count > std::numeric_limits<int>::max()) {
+          throw std::length_error("buffered raster size exceeds the GDAL view interface limit");
+        }
+        return static_cast<int>(count);
       }
-      uncasted_gdal_raster_view() = default;
+      int get_block_rows() const { return m_view.get_block_rows(); }
+      int get_block_cols() const { return m_view.get_block_cols(); }
+      int get_first_row() const { return m_view.get_first_row(); }
+      int get_first_col() const { return m_view.get_first_col(); }
+      std::shared_ptr<GDALRasterBand> get_band() const override { return m_view.get_band(); }
+      CPLErr get_geo_transform(double* transform) const override
+      {
+        return m_view.get_geo_transform(transform);
+      }
+      std::optional<T> get_nodata_value() const { return m_view.get_nodata_value(); }
+      void set_nodata_value(bool has_nodata, const T& value) const
+        requires (AccessType == access::read_write)
+      {
+        auto band = m_view.get_band();
+        if (!band) throw(gdal_raster_view_works_on_unitialized_band{});
+        const auto result = has_nodata ? band->SetNoDataValue(value) : band->DeleteNoDataValue();
+        if (result != CE_None) throw(gdal_raster_view_set_nodata_value_failed{});
+      }
+      CPLErr flush() const
+        requires (AccessType == access::read_write)
+      {
+        auto band = m_view.get_band();
+        if (!band) throw(gdal_raster_view_works_on_unitialized_band{});
+        CPLErrorReset();
+        auto result = band->FlushCache();
+        // GDAL can report a prior eviction error while returning CE_None.
+        return result == CE_None && CPLGetLastErrorType() >= CE_Failure
+          ? CE_Failure : result;
+      }
 
-      // using the aliasing constructor seems overly complicated now. Just remove for a
-      // deleter that does nothing?
-      uncasted_gdal_raster_view(GDALRasterBand* band)
-        : uncasted_gdal_raster_view(std::shared_ptr<GDALRasterBand>{
-        std::shared_ptr<GDALRasterBand>{}, band})
-      {};
-
-        using iterator = uncasted_gdal_raster_iterator<value_type, IterationType, AccessType>;
-
-        std::shared_ptr<GDALRasterBand> get_band() const
-        {
-          return m_band;
-        }
-        //  friend create_standard_gdaldataset_from_model
-
-        CPLErr get_geo_transform(double* padfTransform) const
-        {
-          CPLErr err = m_band->GetDataset()->GetGeoTransform(padfTransform);
-
-          // Set this default affine transformation to be consistent with ARCGIS
-          // For a raster with missing transformation, arcgis centers the top
-          // left cell at (0,0). The cell-size is 1, the positive y-directions
-          // direction is South to North.
-          //
-          if (err == CE_Failure) {
-            padfTransform[0] = -0.5;
-            padfTransform[1] = 1;
-            padfTransform[2] = 0;
-            padfTransform[3] = 0.5;
-            padfTransform[4] = 0;
-            padfTransform[5] = -1;
-          }
-
-          // Modify the transform such that is only for the sub-raster and not for
-          // the dataset.
-          padfTransform[0] = padfTransform[0]
-            + padfTransform[1] * m_first_col
-            + padfTransform[2] * m_first_row;
-
-          padfTransform[3] = padfTransform[3]
-            + padfTransform[4] * m_first_col
-            + padfTransform[5] * m_first_row;
-
-          return err;
-        }
-
-        int rows() const
-        {
-          return m_rows;
-        };
-
-        int cols() const
-        {
-          return m_cols;
-        };
-
-        int size() const
-        {
-          return rows() * cols();
-        };
-
-        uncasted_gdal_raster_view sub_raster(int first_row, int first_col, int rows, int cols) const
-        {
-          uncasted_gdal_raster_view out{ m_band };
-          out.m_first_row = m_first_row + first_row;
-          out.m_first_col = m_first_col + first_col;
-          out.m_rows = rows;
-          out.m_cols = cols;
-          return out;
-        }
-
-        iterator begin() const
-        {
-          iterator i;
-          i.find_begin(this);
-          return i;
-        }
-
-        iterator end() const
-        {
-          iterator i;
-          i.find_end(this);
-          return i;
-        }
-
-        std::optional<T> get_nodata_value() const
-        {
-          int* check = nullptr;
-          double value = m_band->GetNoDataValue(check);
-          if (check) return std::optional<T>{static_cast<T>(value)};
-          return std::optional<T>{};
-        }
-
-        void set_nodata_value(bool has_nodata, const T& value) const
-        {
-          if (has_nodata) m_band->SetNoDataValue(value);
-          else m_band->DeleteNoDataValue();
-        }
+      buffered_raster_view sub_raster(int row, int col, int rows, int cols) const
+      {
+        return buffered_raster_view(m_view.sub_raster(row, col, rows, cols), subview_tag{});
+      }
 
     private:
-      //friend class iterator;
-      //friend class const_iterator;
-      friend class uncasted_gdal_raster_iterator<value_type, IterationType, AccessType>;
-      std::shared_ptr<GDALRasterBand> m_band;
-      int m_rows;
-      int m_cols;
-      int m_first_row;
-      int m_first_col;
-    };
+      struct subview_tag {};
 
+      buffered_raster_view(view_type view, subview_tag) : m_view(std::move(view)) {}
 
-    template<iteration_type IterationType = iteration_type::multi_pass, access AccessType = access::read_write>
-    class gdal_raster_variant
-    {
-    public:
-      static const bool is_raster_variant = true;
-
-      gdal_raster_variant() = default;
-      ~gdal_raster_variant() = default;
-
-      template<class T>
-      gdal_raster_variant(uncasted_gdal_raster_view <T, IterationType, AccessType> raster)
+      template<iteration_type SourceIteration, access SourceAccess>
+      static view_type make_view(uncasted_gdal_raster_view<T, SourceIteration, SourceAccess> raster)
       {
-        m_raster = raster;
-      }
-
-      template<class T>
-      gdal_raster_variant(nodata_transformed_view<uncasted_gdal_raster_view <T, IterationType, AccessType>> raster)
-      {
-        m_raster = raster;
-      }
-
-      template<class T>
-      using plain_type = uncasted_gdal_raster_view<T, IterationType, AccessType>;
-
-      template<class T>
-      using nodata_type = nodata_transformed_view<plain_type<T> >;
-
-
-      std::variant<
-        plain_type<uint8_t>,
-        plain_type<int16_t>,
-        plain_type<uint16_t>,
-        plain_type<int32_t>,
-        plain_type<uint32_t>,
-        plain_type< float>,
-        plain_type< double>,
-        nodata_type< uint8_t>,
-        nodata_type< int16_t>,
-        nodata_type< uint16_t>,
-        nodata_type< int32_t>,
-        nodata_type< uint32_t>,
-        nodata_type< float>,
-        nodata_type< double> > m_raster;
-    };
-    
-    /* 
-    template<class Orig, class T, access A, iteration_type I>
-    class cast_iterator : public iterator_facade<cast_iterator<Orig, T, A, I>>
-    {
-    public:
-      static const bool is_mutable = A != access::read_only;
-      static const bool is_single_pass = I == iteration_type::single_pass;
-
-      void increment()
-      {
-        ++m_iter;
-      }
-
-      void advance(const std::ptrdiff_t& n)
-      {
-        m_iter += n;
-      }
-
-      void decrement()
-      {
-        --m_iter;
-      }
-
-
-      bool equal_to(const cast_iterator& that) const
-      {
-        return that.m_iter == m_iter;
-      }
-
-      std::ptrdiff_t distance_to(const cast_iterator& that) const
-      {
-        return that.m_iter - m_iter;
-      }
-
-      const T& dereference() const
-      {
-        if constexpr (is_mutable)
-        {
-          if constexpr (is_single_pass)
-          {
-            return put_get_proxy_reference<const cast_iterator&>(*this);
-          }
-          else {
-            return put_get_proxy_reference<cast_iterator>(*this);
+        auto band = raster.get_band();
+        if (band && band->GetRasterDataType() != gdal_data_type<T>) {
+          throw std::invalid_argument("uncasted GDAL raster data type does not match pixel type");
+        }
+        if constexpr (AccessType == access::read_write) {
+          if (!band || band->GetAccess() != GA_Update) {
+            throw std::invalid_argument("writable buffered raster requires an updateable GDAL band");
           }
         }
-        else {
-          return get();
+        return reuse_band(raster);
+      }
+
+      template<class Raster>
+      static view_type reuse_band(const Raster& raster)
+      {
+        if (raster.rows() <= 0 || raster.cols() <= 0) {
+          throw std::invalid_argument("buffered raster dimensions must be positive");
         }
+        view_type view(raster.get_band());
+        return view.sub_raster(raster.get_first_row(), raster.get_first_col(),
+          raster.rows(), raster.cols());
       }
 
-      T get() const
+      template<class Raster>
+      static view_type make_view(Raster raster)
       {
-        return static_cast<T>(*m_iter);
-      }
-      void put(const T& t) 
-      {
-        *m_iter = static_cast<Orig::value_type>(t);
+        auto dataset = std::shared_ptr<detail::buffered_raster_dataset>(
+          new detail::buffered_raster_dataset(std::in_place_type<T>, std::move(raster)),
+          [](detail::buffered_raster_dataset* dataset) { GDALClose(dataset); });
+        std::shared_ptr<GDALRasterBand> band(dataset, dataset->GetRasterBand(1));
+        return view_type(std::move(band));
       }
 
-      Orig m_iter;
-
+      view_type m_view;
     };
 
-    template<class Orig, class T, access A, iteration_type I>
-    class cast_raster_view : public std::ranges::view_interface<cast_raster_view<Orig, T, A, I>>
+    template<class Raster>
+    buffered_raster_view(Raster) ->
+      buffered_raster_view<typename traits<Raster>::value_type>;
+
+    template<class Raster, access AccessType>
+    buffered_raster_view(Raster, std::integral_constant<access, AccessType>) ->
+      buffered_raster_view<typename traits<Raster>::value_type, AccessType>;
+
+    template<class Raster, iteration_type IterationType>
+    buffered_raster_view(Raster, std::integral_constant<iteration_type, IterationType>) ->
+      buffered_raster_view<typename traits<Raster>::value_type, access::read_only, IterationType>;
+
+    template<class Raster, access AccessType, iteration_type IterationType>
+    buffered_raster_view(Raster, std::integral_constant<access, AccessType>,
+      std::integral_constant<iteration_type, IterationType>) ->
+      buffered_raster_view<typename traits<Raster>::value_type, AccessType, IterationType>;
+
+    template<detail::buffered_pixel_type T, access AccessType = access::read_only,
+      iteration_type IterationType = iteration_type::multi_pass, class Raster>
+      requires detail::buffered_source<Raster, T> &&
+        std::constructible_from<buffered_raster_view<T, AccessType, IterationType>, Raster>
+    auto buffer_raster(Raster raster)
     {
-      static const bool is_mutable = A != access::read_only;
-      static const bool is_single_pass = I == iteration_type::single_pass;
-
-      auto begin() const
-      {
-        cast_iterator<Orig::iterator, T, A, I> i{};
-        i.m_iter = m_raster.begin();
-        return i;
-
-      }
-      auto end() const
-      {
-        cast_iterator<Orig::iterator, T, A, I> i{};
-        i.m_iter = m_raster.begin();
-        return i;
-
-      }
-      int rows() const
-      {
-        return m_raster.rows();
-      }
-
-      int cols() const
-      {
-        return m_raster.cols();
-      }
-      int size() const
-      {
-        return m_raster.size();
-      }
-      using sub_raster_type = cast_raster_view<typename traits<Orig>::sub_raster, T, A, I>;
-      sub_raster_type sub_raster(int from_row, int from_col, int rows, int cols)
-      {
-        sub_raster_type r;
-        r.m_orig = m_raster.sub_raster(from_row, from_col, rows, cols);
-        return r;
-      }
-
-      Orig m_raster;
-
-    };
-
-    template<class T, class R, access A = access::read_write, iteration_type I = iteration_type::multi_pass>
-    auto cast_raster(R r)
-    {
-      auto cr = cast_raster_view<R, T, A, I>{};
-      cr.m_raster = r;
-      return cr;
+      return buffered_raster_view<T, AccessType, IterationType>(std::move(raster));
     }
-    */
   }
 }

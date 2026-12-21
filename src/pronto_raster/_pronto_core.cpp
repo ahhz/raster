@@ -823,7 +823,7 @@ NB_MODULE(_pronto_core, module)
             const CPLErr add_status = dataset->AddBand(format.storage_type, options);
             CSLDestroy(options);
             if (add_status != CE_None) throw std::runtime_error("Could not wrap in-memory raster");
-            auto input_raster = pr::make_gdalrasterdata_view<
+            auto input_raster = pr::make_casting_gdalrasterdata_view<
                 uint64_t, pr::iteration_type::multi_pass, pr::access::read_only>(
                     dataset->GetRasterBand(1), GDT_UInt64);
             auto raw_raster = pr::transform(

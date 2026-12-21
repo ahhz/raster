@@ -12,6 +12,56 @@ The library requires the following:
 
 See the [full documentation](./docs/raster.md) for details. Or try the new [website](http://ahhz.github.io/raster/) (still maturing)
 
+### Experimental buffered C++ views
+
+Buffered views default to read-only, multi-pass iteration. Constructor tags
+select access and iteration while deducing the pixel type:
+
+```cpp
+namespace pr = pronto::raster;
+auto buffered = pr::buffered_raster_view{source, pr::read_write, pr::single_pass};
+{ *buffered.begin() = 42; }
+if (buffered.flush() != CE_None) throw std::runtime_error("GDAL band flush failed");
+```
+
+The tags are independent: omit both for the defaults, or use `pr::read_only`
+or `pr::read_write`, and `pr::single_pass` or `pr::multi_pass`. For example,
+`pr::buffered_raster_view{source, pr::single_pass}` is read-only. The tags
+select the class and iterator types at compile time. Single-pass writable
+proxy references must not be used after their iterator advances or is destroyed.
+The existing `buffer_raster<T>(source)` factory remains available.
+
+The C++ I/O helpers in `io.h` now return buffered views by default, including
+`open`, `create`, `create_temp`, the model-based creation functions, and
+`make_gdalrasterdata_view`. Matching native GDAL bands are reused directly;
+read-only mismatched types are converted into buffered blocks. Writable
+buffered I/O requires the requested C++ pixel type to match the GDAL band
+type and rejects mismatches before creating a file. Explicit `open_casting`,
+`create_casting`, `create_temp_casting`, `create_from_model_casting`,
+`create_compressed_from_model_casting`, `create_temp_from_model_casting`, and
+`make_casting_gdalrasterdata_view` retain the original converting GDAL views.
+`open_variant` and the band overload of `open_variant_typed` return variants
+of buffered views, with NoData transformed to optional values as before.
+Buffered pixel types are byte, signed/unsigned 16- and 32-bit integers,
+`float`, and `double`.
+
+For a read-only GDAL band, casting views can read native blocks directly into
+temporary memory and cache only the converted blocks. This path requires
+supported numeric types and blocks smaller than the full source raster, with
+both native and converted blocks at most 16 MiB. Other sources, including
+updateable bands, retain the cache-aware conversion path so unflushed writes
+remain visible. GDAL drivers may maintain additional internal caches.
+
+The writable view reuses the source band and requires its GDAL data type to
+match `T` and its access to be updateable. Casting views and computed rasters
+remain read-only. Release all iterators and proxy references for the band,
+including those from the source and copied views, before flushing. Check the
+result, including after any GDAL errors during cache eviction.
+`flush()` flushes the band, not necessarily the dataset or filesystem; flush
+or close the dataset as required by its driver. It resets the calling thread's
+GDAL error state before the flush. See the [roadmap](./roadmap.md) for the
+prototype's source-stability and lifetime restrictions.
+
 ## Python package development
 
 The Python package is built with CMake, vcpkg, nanobind, and scikit-build-core.
@@ -67,6 +117,59 @@ Restrict `source_bounds` where appropriate. These limits do not bound total
 memory. A failed GeoTIFF operation may leave an incomplete output file; discard it.
 The legacy file-input `out_path` form continues to write and return an array;
 in-memory inputs require explicit `output="geotiff"` to write a file.
+
+### C++ raster benchmarks
+
+The optional `pronto_benchmark` target uses the vcpkg `benchmarks` feature
+and does not require Python. Configure with
+`CREATE_PRONTO_RASTER_BENCHMARK=ON` and build that target, for example:
+
+```powershell
+cmake -S . -B build\benchmarks -DCREATE_PRONTO_RASTER_BENCHMARK=ON -DCREATE_PRONTO_RASTER_TEST=OFF -DCREATE_PRONTO_RASTER_EXAMPLE=OFF -DCREATE_PRONTO_RASTER_PYTHON=OFF
+cmake --build build\benchmarks --config Release --target pronto_benchmark
+build\benchmarks\Release\pronto_benchmark.exe --benchmark_min_time=0.1s
+```
+
+Configure vcpkg as described in the build setup. Each case creates temporary
+GeoTIFF inputs, validates its output before timing, and removes its temporary
+files on exit. The three-raster assignment cases include output-cache flushing;
+GDAL `ReadBlock` bypasses the normal cached read path, unlike `RasterIO` and
+Pronto iterators. The C++ VRT case clears computed blocks between iterations
+and reports an error if the VRT driver is unavailable. Reported rates use
+wall-clock time. `BM_BufferedAssign` compares uncasted inputs, buffered
+uncasted inputs that reuse GDAL bands, buffered casting inputs, and a buffered
+ABC expression, each with uncasted, multi-pass buffered, or single-pass
+buffered output. Views are
+created on every iteration, so computed buffers are initially empty.
+`BM_BufferedAssignSinglePass` compares uncasted and buffered single-pass
+outputs with read-only, single-pass inputs and buffers for each input mode.
+`BM_BufferedAssignWarm` instead reuses either three pre-populated casting-input
+buffers or a pre-populated ABC expression buffer, with a writable buffered
+output across iterations; it includes both multi-pass and single-pass cases.
+All assignment cases check
+the ABC result and flush the output band; a small GDAL cache may evict even
+pre-populated blocks. GDAL-view scan cases compare casting and uncasted sources with
+buffered wrappers constructed on each iteration. Uncasted sources reuse their
+band; casting sources use a newly populated buffer, even for matching data
+types. Both buffered paths use uncasted iteration, with multi-pass and
+single-pass cases.
+`BM_GdalConversionScan` compares an Int16-to-Float32 scan using direct GDAL
+iteration, a buffered updateable band with cached native blocks, and a buffered
+read-only band with direct native-block reads. Each buffered iteration starts
+with a new converted buffer; the input bands can have warm driver or file caches.
+Square and circular Shannon cases compare one unbuffered scan
+with a newly constructed buffered scan, and three unbuffered scans with three
+scans of a pre-populated buffer. Source file caches may be warm in all cases;
+the "cold" label applies only to the newly constructed computed buffer.
+Buffered Shannon scans include both iterator modes; their moving-window
+sources retain the traversal required for neighborhood calculations.
+GDAL's cache limit is reported with the scan results and can be set before
+launching with `GDAL_CACHEMAX` (in MiB). A small cache can evict blocks even
+in the pre-populated case. These synthetic timings do not establish compile-time
+improvements or peak memory use.
+
+The older fixed-filename, Python VRT, duplicate and unregistered cases were
+retired; results from them are not directly comparable to this suite.
 
 ### Streaming and patch memory benchmark
 

@@ -8,9 +8,9 @@ namespace pr = pronto::raster;
 int main()
 {
   {
-    auto raster = pr::create<int>("test.tif", 3, 4, GDT_Byte);
+    auto raster = pr::create_casting<int>("test.tif", 3, 4, GDT_Byte);
   }
-  auto opened_raster = pr::open<short>("test.tif");
+  auto opened_raster = pr::open_casting<short>("test.tif");
   int i = 0;
   for (auto&& v : opened_raster) {
     i = (i + 3) % 7;

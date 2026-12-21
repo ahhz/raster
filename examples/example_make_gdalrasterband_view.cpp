@@ -9,7 +9,7 @@ int main()
 {
   // prepare a file in a separate scope 
   {
-    auto raster = pr::create<int>("test.tif", 3, 4, GDT_Byte);
+    auto raster = pr::create_casting<int>("test.tif", 3, 4, GDT_Byte);
     auto i = 0;
     for (auto&& v : raster) {
       i = (i + 3) % 7;
@@ -21,7 +21,8 @@ int main()
   std::shared_ptr<GDALRasterBand> band  = pr::detail::open_band(dataset, 1);
 
   // Note that here the type must be specified
-  auto view = pr::make_gdalrasterdata_view<int>(band);
+  auto view = pr::make_gdalrasterdata_view<int, pr::iteration_type::multi_pass,
+    pr::access::read_only>(band);
 
   plot_raster(view);
   return 0;

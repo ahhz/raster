@@ -8,7 +8,7 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 ## Release 0.4 — Core Moving-Window Engine & Python Package
 **Goal:** Deliver a rock-solid, pip-installable Python package capable of computing patch, composition, and edge metrics over large rasters using unweighted `Square` and `Circle` windows, with explicit `source_bounds` and `target_bounds` control.
 
-**Versioning:** The first PyPI release targets 0.4.1. The existing [v0.4.1 GitHub release](https://github.com/ahhz/raster/releases/tag/v0.4.1) points to a commit with 0.4.0 package metadata and must be reconciled with the final release commit.
+**Versioning:** The first PyPI release, [0.4.1](https://pypi.org/project/pronto-raster/0.4.1/), is published. The existing [v0.4.1 GitHub release](https://github.com/ahhz/raster/releases/tag/v0.4.1) still points to a commit with 0.4.0 package metadata rather than the tested 0.4.1 commit; reconcile the release reference.
 
 **Release 0.4 unit scope:** Accept pixel units only. Map-unit windows and map/area-based patch-size units are deferred to Release 0.5.
 
@@ -88,7 +88,7 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
 - [ ] **Expand wheel and bounds coverage**
   - [x] Replace the `rasterio`-dependent circular file fixtures with a dependency-free GeoTIFF fixture so both cases run in wheel CI.
   - Extend asymmetric source/target bounds and `target_bounds="valid"` coverage beyond the existing array and georeferenced GeoTIFF cases.
-  - [x] Test each built `cp312-abi3` wheel on CPython 3.13 and 3.14; Windows, Linux, and macOS passed in [CI](https://github.com/ahhz/raster/actions/runs/50660865634). That run built 0.4.0 wheels; rerun after the version update.
+  - [x] Test each built `cp312-abi3` wheel on CPython 3.13 and 3.14; the 0.4.1 Windows, Linux, and macOS wheels passed in [CI](https://github.com/ahhz/raster/actions/runs/50668276748).
   - [x] Measure streamed file-backed output on synthetic Windows workloads. With a 16 MiB GDAL cache, 3072 × 3072 unique-class Shannon output increased peak working set by 32,882,688 bytes versus 75,497,472 bytes for a full Float64 output. A 1000 × 1000 checkerboard completed at the one-million-patch limit for both patch metrics, increasing peak working set by approximately 61 MB. Checks include output metadata and sample cells; larger windows and other platforms remain to be characterized.
   - [x] Add focused native C++ indicator regression tests to the wheel workflow; all three platforms passed including the iterator and resource-limit tests in [CI](https://github.com/ahhz/raster/actions/runs/50660865634).
 - [x] **GeoTIFF Output Verification (single metric)**
@@ -107,18 +107,20 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
   - [x] Benchmark square mean patch size, documenting that Pronto uses whole-source patches while `landscapemetrics` relabels patches per window, so the results and timings are not equivalent.
   - [x] Fix padded-iterator crashes in circular interspersion and circular mean patch size; add native and Python regression tests.
   - [x] Benchmark circular interspersion and mean patch size against `landscapemetrics`, accounting for their metric semantics. See [CSV results](./benchmarks/results/landscapemetrics_metrics_comparison_circle.csv) and [plot](./benchmarks/results/landscapemetrics_metrics_comparison_circle.png).
-- [ ] **Release**
-  - [ ] Rebuild and retest 0.4.1 platform wheels after the metadata version update; do not upload the 0.4.0 wheels from the existing tag.
-  - [ ] Reconcile the existing `v0.4.1` tag and GitHub release with the final tested commit before publishing.
-  - [ ] Check the three final wheel files with Twine and publish them to PyPI, then verify an installation from PyPI. Publication requires the owner's PyPI account and authorization.
+- [x] **Publish 0.4.1**
+  - [x] Rebuild and test 0.4.1 platform wheels on Windows, Linux, and macOS in [CI](https://github.com/ahhz/raster/actions/runs/50668276748).
+  - [x] Publish the three wheels to [PyPI](https://pypi.org/project/pronto-raster/0.4.1/); their SHA-256 checksums match the CI build.
+  - [x] Install the Windows wheel from PyPI in a fresh environment using existing dependencies; the GeoTIFF/PROJ smoke test and all 63 Python API tests passed.
+- [ ] **Reconcile the GitHub release**
+  - Resolve the existing `v0.4.1` tag and GitHub release pointing to the older 0.4.0-metadata commit instead of the commit used for the published wheels.
 
 ### Immediate Next Steps
-1. **Prepare the release**
-   - Commit and push the 0.4.1 metadata changes, rerun the wheel workflow on all platforms, and reconcile the existing release tag with the tested commit.
-2. **Publish**
-   - Check and upload only the 0.4.1 wheels from the successful run; verify a fresh PyPI installation.
-3. **Continue validation**
+1. **Reconcile release references**
+   - Resolve the GitHub tag and release mismatch with the tested PyPI build.
+2. **Continue validation**
    - Extend streamed-output checks to larger windows and other platforms. Further high-cardinality Shannon checks are deferred to 0.5.
+3. **Review post-release refactoring**
+   - Triage the C++ interfaces, repository layout, and iterator contracts below without changing the existing Python API or window algorithms.
 
 ---
 ## Post-release — Minor refactoring (version to be determined)
@@ -144,18 +146,31 @@ Bring Pronto Raster's C++20 moving-window engine and existing incremental square
   - Run Python integration and installed-wheel tests on supported platforms, including GeoTIFF, NumPy/xarray, bounds, NoData, and strict/partial edges. Check existing performance and memory characteristics for representative file-backed and patch workloads.
 
 ## Release 0.4.2 — Buffered Lazy Raster Views
-**Goal:** Investigate and develop the incomplete [`buffered_raster_view.h`](./include/pronto/raster/buffered_raster_view.h) initiative. Pronto raster maps evaluate values lazily as they are iterated; buffering computed blocks may avoid repeated evaluation. A common buffered raster interface could also hide the concrete source or expression type at block boundaries, simplifying operation interfaces and reducing template instantiations. Test the hypothesis that these buffers can participate in GDAL's LRU-managed block cache and improve performance.
+**Goal:** Develop the experimental [`buffered_raster_view.h`](./include/pronto/raster/buffered_raster_view.h) initiative. Pronto raster maps evaluate values lazily as they are iterated; buffering computed blocks may avoid repeated evaluation. A common buffered raster interface can hide the concrete source or expression type at block boundaries, potentially simplifying operation interfaces and reducing template instantiations. Measure whether GDAL's LRU-managed block cache improves performance.
+
+**Prototype:** Buffered views default to read-only, multi-pass iteration; constructor tags select access and iteration, for example `buffered_raster_view{source, read_write, single_pass}`. The existing `buffer_raster<T>(source)` factory remains available. An `uncasted_gdal_raster_view<T>` source reuses its existing band and cache, preserving subraster offsets; its native GDAL type must exactly match `T`. Writable views are supported only for a writable uncasted view backed by an updateable band; they write directly to that band, without a second write-back cache. Casting GDAL views and computed sources use a new read-only GDAL dataset. Eligible read-only casting bands read native blocks directly into temporary memory and convert them into GDAL-cached output blocks, without adding native blocks to the normal GDAL block cache. Updateable sources and unsupported or oversized native blocks use the existing cached source iterators. Drivers can maintain additional internal caches. Computed sources evaluate source subrasters in `IReadBlock`. The public view forwards iteration and subrasters to the existing `uncasted_gdal_raster_view`, avoiding per-pixel casting dispatch on buffered reads. Source type erasure occurs at the block boundary, while `T` remains the pixel value type. Supported pixels are byte, signed/unsigned 16- and 32-bit integers, `float`, and `double`; optional values require an explicit conversion and NoData policy. Available GDAL geotransform, spatial reference and NoData metadata are retained for GDAL sources and copied from computed sources exposing them; generic expressions may not carry this metadata.
+
+For a reused uncasted GDAL band, `get_band()` exposes the original band, including its full extent and access mode, which can differ from the view's extent and iterator access. The original shared ownership is retained, but a GDAL view built from a borrowed raw band does not acquire dataset ownership. Single-pass writable proxy references must not outlive their iterator or be used after it advances. For writable views, release all iterators and proxy references for the band (including those from the source and copied views) before calling `flush()` and check its result; flush or close the source dataset as needed for the driver. `flush()` resets the thread's GDAL error state and flushes the band, not the entire dataset.
+
+Except for writes through a writable buffered view, the source and its underlying data must remain stable while cached, and its subrasters must be independently repeatable, including any neighborhood context. Externally owned input data must outlive all buffered views. Keep an individual view alive while using its iterators; copied views and subrasters share dataset ownership. The prototype is not thread-safe, and does not invalidate cached blocks if inputs change externally. Its `size()` throws when the cell count exceeds the existing GDAL view interface's `int` limit, although smaller subrasters can still be read. It does not establish that every raster, particularly whole-matrix patch-labeling sources, is safe to re-evaluate per block. Source allocations and pinned GDAL blocks also contribute to memory use.
 
 - [ ] **Establish the design**
-  - Review the prototype, including its dependency on the removed `complex_numbers.h`, against the current raster concepts and GDAL block iterators.
-  - Explore type erasure at the block producer/access boundary: obtain a typed buffer through runtime dispatch, then iterate its pixels without per-pixel type-erasure dispatch. Distinguish erasing the source/expression type from deciding which pixel value types must remain supported.
+  - [x] Replace the obsolete prototype and its removed `complex_numbers.h` dependency with a typed, read-only GDAL-backed prototype; erase the source type at the block producer rather than per source pixel.
   - Design operations that accept buffered rasters and return lazily computed buffered rasters, so operation implementations can be localized and need not be instantiated for every combination of upstream expression types. Keep existing generic raster interfaces available; compare the design with the current per-iterator erasure in [`type_erased_raster.h`](./include/pronto/raster/type_erased_raster.h).
-  - Determine how computed blocks could safely participate in GDAL's cache, including ownership, locking, eviction, and recomputation. Verify GDAL's actual cache and memory-limit behavior before committing to an approach.
+  - Evaluate GDAL cache ownership, locking, eviction, recomputation and memory-limit behavior beyond the initial tests before committing to the approach.
   - Define when buffering is useful and how it is selected; preserve unbuffered lazy iteration, existing window algorithms, and bounded, out-of-core memory use. Do not materialize full rasters.
-  - Define block-boundary and neighborhood handling for local operations without changing the existing incremental square/circular window algorithms or whole-source patch-labeling semantics.
-  - Define semantics for changing inputs, view and iterator lifetimes, NoData, errors, and concurrent access so cached results cannot silently become stale or invalid.
+  - Further validate neighborhood handling for local operations without changing the existing incremental square/circular window algorithms or whole-source patch-labeling semantics.
+  - Refine semantics for changing inputs, view and iterator lifetimes, NoData, errors, and concurrent access beyond the prototype's restrictions.
+  - Address the existing GDAL view interface's `int` size limit for large raster cell counts.
 - [ ] **Implement and verify the chosen approach**
-  - Exercise cache hits, eviction and recomputation, partial blocks, subrasters, and repeated or interleaved iteration; compare results with the unbuffered views.
+  - [x] Test cache hits, eviction and recomputation, partial blocks, subrasters, source failures, metadata, ownership, and square/circular plain and edge windows against unbuffered results.
+  - [x] Add native pointwise and square/circular Shannon benchmarks for unbuffered and buffered rasters, including first-pass and repeated-access cases with configurable GDAL cache limits.
+  - [x] Compare buffered and unbuffered ABC inputs and outputs, including newly constructed and reused input buffers.
+  - [x] Reuse uncasted GDAL source bands directly and benchmark both uncasted and casting views against their buffered wrappers.
+  - [x] Support explicit writable views over updateable uncasted GDAL bands, preserving subraster offsets and reporting band flush errors.
+  - [x] Convert eligible read-only GDAL bands directly from native blocks without adding native blocks to the GDAL block cache; retain cache-aware reads for updateable bands and benchmark both paths.
+  - [x] Make buffered views the default C++ I/O return types, retaining explicit casting I/O for writable type conversion and buffered NoData variants.
+  - Expand testing to more source types, cross-platform builds, interleaved iterators, and explicit NoData conversions; investigate safe integration with patch-labeling sources.
   - Benchmark single-pass and repeated-access workloads, including moving windows, across cache sizes. Measure runtime, recomputation, I/O, and peak memory, and document cases where buffering helps or adds overhead.
   - Compare template instantiation counts, compile time, and binary size for representative operation chains, alongside per-block dispatch and buffer overhead. Confirm the proposed interface simplifies call sites without sacrificing correctness or streaming behavior.
 

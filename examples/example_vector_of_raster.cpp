@@ -27,7 +27,7 @@ int main()
   int i = 0;
   for (int j = 0; j < 5; ++j)
   {
-    auto raster = pr::create_temp<int>(3, 4, GDT_Byte);
+    auto raster = pr::create_temp_casting<int>(3, 4, GDT_Byte);
 
     for (auto&& v : raster) {
       i = (i + 3) % 7;
