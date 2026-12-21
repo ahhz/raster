@@ -270,6 +270,9 @@ TEST(RasterTest, BufferedRasterConvertsGdalBandsAndPreservesSubrasters) {
   ASSERT_EQ(source.get_geo_transform(source_transform), CE_None);
   ASSERT_EQ(buffered.get_geo_transform(buffered_transform), CE_None);
   for (int i = 0; i < 6; ++i) EXPECT_DOUBLE_EQ(buffered_transform[i], source_transform[i]);
+  double gdal_transform[6]{};
+  ASSERT_EQ(GDALGetGeoTransform(buffered.get_band()->GetDataset(), gdal_transform), CE_None);
+  for (int i = 0; i < 6; ++i) EXPECT_DOUBLE_EQ(gdal_transform[i], source_transform[i]);
   const std::vector<double> expected{8, 9, 10, 14, 15, 16};
   auto it = buffered.begin();
   for (double value : expected) EXPECT_DOUBLE_EQ(*it++, value);

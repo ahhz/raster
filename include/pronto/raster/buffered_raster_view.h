@@ -231,12 +231,21 @@ namespace pronto {
           SetBand(1, make_band<T>(this, std::move(raster), nodata));
         }
 
+#if GDAL_VERSION_NUM >= GDAL_COMPUTE_VERSION(3, 12, 0)
+        CPLErr GetGeoTransform(GDALGeoTransform& transform) const override
+        {
+          if (!m_has_transform) return CE_Failure;
+          transform = GDALGeoTransform(m_transform.data());
+          return CE_None;
+        }
+#else
         CPLErr GetGeoTransform(double* transform) override
         {
           if (!m_has_transform) return CE_Failure;
           std::copy(m_transform.begin(), m_transform.end(), transform);
           return CE_None;
         }
+#endif
 
         const OGRSpatialReference* GetSpatialRef() const override
         {
