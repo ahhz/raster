@@ -2,8 +2,14 @@ name: Python wheels
 
 on:
   push:
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -28,6 +34,28 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test release validation
+        run: |
+          python -m pip install pytest
+          python -m pytest tests/test_release_verification.py -q
+
+      - name: Determine package version
+        shell: bash
+        run: |
+          python -m pip install "setuptools-scm>=8"
+          version="$(python -m setuptools_scm)"
+          if [[ "${GITHUB_EVENT_NAME}" == "release" ]]; then
+            python .github/scripts/verify_release.py "${GITHUB_REF_NAME}" --version "${version}"
+          fi
+          echo "PACKAGE_VERSION=${version}" >> "$GITHUB_ENV"
+          echo "SETUPTOOLS_SCM_PRETEND_VERSION_FOR_PRONTO_RASTER=${version}" >> "$GITHUB_ENV"
 
       - name: Set up vcpkg
         uses: lukka/run-vcpkg@v11
@@ -51,6 +79,7 @@ jobs:
             VCPKG_ROOT=/host${{ github.workspace }}/vcpkg
             VCPKG_DEFAULT_TRIPLET=x64-linux
             VCPKG_DISABLE_METRICS=1
+            SETUPTOOLS_SCM_PRETEND_VERSION_FOR_PRONTO_RASTER=${{ env.PACKAGE_VERSION }}
         with:
           output-dir: wheelhouse
 
@@ -89,3 +118,32 @@ jobs:
         with:
           name: wheels-${{ matrix.triplet }}
           path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'release' && github.event.action == 'published'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: pypi-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: wheelhouse
+          merge-multiple: true
+      - name: Verify release artifacts
+        run: python .github/scripts/verify_release.py "$GITHUB_REF_NAME" --wheels wheelhouse --check-pypi
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: wheelhouse/

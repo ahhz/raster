@@ -1,12 +1,12 @@
 [build-system]
-requires = ["scikit-build-core>=0.10", "nanobind>=2.4"]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.4", "setuptools-scm>=8"]
 build-backend = "scikit_build_core.build"
 
 [project]
 name = "pronto-raster"
-version = "0.4.1"
+dynamic = ["version"]
 description = "Out-of-core moving-window analysis for raster data"
-readme = "README.md"
+readme = "README-PYPI.md"
 requires-python = ">=3.12"
 license = { file = "LICENCE.txt" }
 dependencies = [
@@ -23,6 +23,9 @@ minimum-version = "build-system.requires"
 build-dir = ".skbuild/{wheel_tag}"
 wheel.packages = ["src/pronto_raster"]
 wheel.py-api = "cp312"
+metadata.version.provider = "scikit_build_core.metadata.setuptools_scm"
+
+[tool.setuptools_scm]
 
 [tool.scikit-build.cmake.define]
 CREATE_PRONTO_RASTER_EXAMPLE = "OFF"

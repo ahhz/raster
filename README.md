@@ -36,6 +36,7 @@ Reference: Hagen-Zanker, A. (2016). A computational framework for generalized mo
 ## Python package development
 
 The Python package is built with CMake, vcpkg, nanobind, and scikit-build-core.
+Its PyPI description is maintained separately in [README-PYPI.md](README-PYPI.md).
 The Python package provides frozen `Square` / `Circle` window objects,
 `ShannonDiversity`, `Interspersion`, and `MeanPatchSize` metrics, plus
 `pr.moving_window()` for NumPy, xarray, and GDAL raster inputs. .
@@ -70,4 +71,20 @@ The [moving-window notebook](examples/moving_window_demo.ipynb) maps a small
 ESA WorldCover crop, illustrates bounds and window footprints, and compares
 three metrics across window sizes and shapes. It includes a recorded
 `landscapemetrics` benchmark and instructions for an optional live rerun.
+
+### Publishing a Python release
+
+1. Update the native version in `CMakeLists.txt` and `vcpkg.json`, and commit
+   the changes. Python package versions are derived from Git tags.
+2. Create and publish a GitHub release from the intended commit with a tag
+   such as `v0.4.2` (or `v0.5.0rc1` for a prerelease).
+3. The wheel workflow checks the tag and native versions, builds and tests all
+   three platform wheels, verifies their metadata, and publishes them to PyPI
+   using the `pypi` Trusted Publisher environment. If any build or check fails,
+   no publishing job runs; the GitHub release itself remains published.
+
+The PyPI project must trust `ahhz/raster`, workflow `wheels.yml`, and the
+`pypi` environment. The workflow rejects already-published versions; PyPI does
+not allow existing distribution files to be replaced. If an upload partially
+fails, inspect PyPI before completing it manually or releasing a new version.
 
