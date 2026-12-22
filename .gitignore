@@ -6,3 +6,5 @@ __pycache__/
 /build
 benchmarks/.worldcover-benchmark/
 .github/copilot-instructions.md
+docs/assets/generate_logo/svg/pronto_raster_vertical_740w.png
+/docs/assets/generate_logo/svg
