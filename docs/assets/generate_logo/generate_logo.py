@@ -6,10 +6,9 @@ Use ``--layout png`` to export only the 740x412 no-text PNG.
 Use ``--layout vertical_png`` to export only the 740-pixel-wide logo PNG.
 Requires numpy and matplotlib. SVGO is used when available on PATH.
 The vertical and horizontal wordmarks require the Inter 28pt font.
+Missing font weights emit a warning; a missing font family stops the export.
 
 The currentColor SVG keeps the tile colours and inherits its outline colour.
-For the HTML examples, run ``python -m http.server`` from this directory and
-open an example through http://localhost:8000/.
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ from typing import Sequence
 import shutil
 import subprocess
 import tempfile
+import warnings
 import xml.etree.ElementTree as ET
 
 import matplotlib as mpl
@@ -212,6 +212,32 @@ def draw_slab(ax, cfg: LogoConfig, z: float, colours: Sequence[str]):
         ))
 
 
+def check_wordmark_fonts(cfg: LogoConfig) -> None:
+    if cfg.wordmark_font == "Inter 28pt" and os.environ.get("LOCALAPPDATA"):
+        font_dir = Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "Windows" / "Fonts"
+        for name in ("Inter_28pt-Regular.ttf", "Inter_28pt-Bold.ttf"):
+            font_path = font_dir / name
+            if font_path.is_file():
+                font_manager.fontManager.addfont(font_path)
+
+    for weight in (cfg.wordmark_weight_regular, cfg.wordmark_weight_bold):
+        properties = font_manager.FontProperties(family=cfg.wordmark_font, weight=weight)
+        try:
+            path = font_manager.findfont(properties, fallback_to_default=False)
+        except ValueError:
+            warnings.warn(f"Font family {cfg.wordmark_font!r} is unavailable.", stacklevel=2)
+            raise
+        selected = font_manager.ttfFontProperty(font_manager.get_font(path))
+        requested_weight = font_manager.weight_dict.get(weight, weight)
+        selected_weight = font_manager.weight_dict.get(selected.weight, selected.weight)
+        if selected_weight != requested_weight:
+            warnings.warn(
+                f"Font {cfg.wordmark_font!r} weight {weight!r} is unavailable; "
+                f"using {Path(path).name} (weight {selected_weight}).",
+                stacklevel=2,
+            )
+
+
 def make_figure(cfg: LogoConfig):
     n = cfg.rows * cfg.columns
     if len(cfg.tile_colours_top) != n or len(cfg.tile_colours_bottom) != n:
@@ -223,17 +249,7 @@ def make_figure(cfg: LogoConfig):
             or not 0 < cfg.observer_elevation < 90):
         raise ValueError("Logo dimensions and camera settings must describe a nondegenerate view from above")
     if cfg.wordmark and cfg.wordmark_layout != "none":
-        if cfg.wordmark_font == "Inter 28pt" and os.environ.get("LOCALAPPDATA"):
-            font_dir = Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "Windows" / "Fonts"
-            for name in ("Inter_28pt-Regular.ttf", "Inter_28pt-Bold.ttf"):
-                font_path = font_dir / name
-                if font_path.is_file():
-                    font_manager.fontManager.addfont(font_path)
-        for weight in (cfg.wordmark_weight_regular, cfg.wordmark_weight_bold):
-            font_manager.findfont(
-                font_manager.FontProperties(family=cfg.wordmark_font, weight=weight),
-                fallback_to_default=False,
-            )
+        check_wordmark_fonts(cfg)
 
     slab_separation = cfg.slab_gap + cfg.slab_thickness
     bottom_z = -slab_separation / 2

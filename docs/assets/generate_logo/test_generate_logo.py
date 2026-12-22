@@ -59,8 +59,17 @@ def test_horizontal_wordmark_fits_figure():
 
 
 def test_missing_wordmark_font_is_reported():
-    with pytest.raises(ValueError, match="font"):
-        logo.make_figure(logo.LogoConfig(wordmark_font="Missing Logo Test Font"))
+    with pytest.warns(UserWarning, match="Missing Logo Test Font"):
+        with pytest.raises(ValueError, match="font"):
+            logo.make_figure(logo.LogoConfig(wordmark_font="Missing Logo Test Font"))
+
+
+def test_missing_bold_face_emits_warning(monkeypatch):
+    properties = logo.font_manager.FontProperties(family="DejaVu Sans", weight="normal")
+    regular = logo.font_manager.findfont(properties, fallback_to_default=False)
+    monkeypatch.setattr(logo.font_manager, "findfont", lambda *args, **kwargs: regular)
+    with pytest.warns(UserWarning, match="weight 'bold' is unavailable"):
+        logo.check_wordmark_fonts(logo.LogoConfig(wordmark_font="DejaVu Sans"))
 
 
 def test_wordmark_exports_inter_regular_and_bold(tmp_path, monkeypatch):
